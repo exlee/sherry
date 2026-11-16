@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { COLORS, Parser, type Style } from "./ansi.ts";
 import { Block } from "./blocks.ts";
 import { renderElement } from "./elements.ts";
-import { isMode, ModeSplitter } from "./modes.ts";
+import { isMode, ModeSplitter, step, TEXT_STATE, type Mode } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
 
 // MAX_LINES bounds the rendered lines of one cell output.
@@ -36,6 +36,7 @@ export class TextOutput {
   private lines = 0;
   private modes = new ModeSplitter();
   private block: Block | null = null;
+  private state = TEXT_STATE;
 
   constructor() {
     this.root.className = "output text-output";
@@ -49,6 +50,7 @@ export class TextOutput {
     this.lines = 0;
     this.modes = new ModeSplitter();
     this.block = null;
+    this.state = TEXT_STATE;
   }
 
   write(stream: Stream, bytes: Uint8Array): void {
@@ -62,22 +64,25 @@ export class TextOutput {
       return;
     }
     for (const event of this.modes.feed(text)) {
-      if (event.kind === "mode") this.setMode(event.mode);
-      else if (this.block) this.block.append(event.text);
-      else this.writeText(parser, event.text, false);
+      const next = step(this.state, event);
+      this.state = next.state;
+      if (event.kind === "mode" && !isMode(event.mode)) this.note(`unknown output mode ${event.mode}`, "note-error");
+      if (next.changed) this.startBlock(next.state.mode);
+      else this.writeOut(parser, event.kind === "text" ? event.text : event.kind === "end" ? event.line : "");
     }
   }
 
-  // setMode starts a block for the stdout text that follows a mode line.
-  private setMode(name: string): void {
+  private writeOut(parser: Parser, text: string): void {
+    if (this.block) this.block.append(text);
+    else this.writeText(parser, text, false);
+  }
+
+  // startBlock starts a block for the stdout text that follows a mode change.
+  private startBlock(mode: Mode): void {
     this.line = null;
     this.block = null;
-    if (!isMode(name)) {
-      this.note(`unknown output mode ${name}`, "note-error");
-      return;
-    }
-    if (name === "text") return;
-    this.block = new Block(name);
+    if (mode === "text") return;
+    this.block = new Block(mode);
     this.root.append(this.block.root);
   }
 

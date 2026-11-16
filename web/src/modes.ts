@@ -1,6 +1,7 @@
 // Output modes: a stdout line `%% output: MODE` switches how the rest of the
-// output renders. `sherry render MODE` prints these lines around its input; see
-// internal/uiproto.
+// output renders. A bounded mode (json) ends at its end line, and the mode
+// before it resumes; the other modes stick. `sherry render MODE` prints these
+// lines around its input; see internal/uiproto.
 
 // MARKER starts a mode line. Mirrors uiproto.OutputMarker.
 export const MARKER = "%% output:";
@@ -9,10 +10,35 @@ export const MARKER = "%% output:";
 export const MODES = ["text", "markdown", "html", "json", "csv"] as const;
 export type Mode = (typeof MODES)[number];
 
+// END_LINES maps each bounded mode to the line that ends it. Mirrors
+// uiproto.EndLine.
+export const END_LINES: Partial<Record<Mode, string>> = { json: "%% JSONEND" };
+
 // MAX_MARKER bounds a line that the splitter holds back as a possible marker.
 const MAX_MARKER = 256;
 
-export type ModeEvent = { kind: "text"; text: string } | { kind: "mode"; mode: string };
+export type ModeEvent =
+  | { kind: "text"; text: string }
+  | { kind: "mode"; mode: string }
+  | { kind: "end"; mode: Mode; line: string };
+
+// parseEnd returns the bounded mode that an end line closes, or null.
+export function parseEnd(line: string): Mode | null {
+  const trimmed = line.replace(/\r$/, "").trim();
+  for (const mode of MODES) if (END_LINES[mode] === trimmed) return mode;
+  return null;
+}
+
+export function isBounded(mode: Mode): boolean {
+  return END_LINES[mode] !== undefined;
+}
+
+function markerEvent(line: string): ModeEvent | null {
+  const mode = parseMarker(line);
+  if (mode !== null) return { kind: "mode", mode };
+  const end = parseEnd(line);
+  return end === null ? null : { kind: "end", mode: end, line };
+}
 
 // parseMarker returns the mode name of a marker line, or null.
 export function parseMarker(line: string): string | null {
@@ -50,9 +76,9 @@ export class ModeSplitter {
         }
         pushText(out, line);
       } else {
-        const mode = parseMarker(line.slice(0, -1));
-        if (mode === null) pushText(out, line);
-        else out.push({ kind: "mode", mode });
+        const event = markerEvent(line.slice(0, -1));
+        if (event === null) pushText(out, line);
+        else out.push(event.kind === "end" ? { ...event, line } : event);
       }
       this.lineStart = nl >= 0;
       i = end;
@@ -64,16 +90,16 @@ export class ModeSplitter {
     const rest = this.pending;
     this.pending = "";
     if (!rest) return [];
-    const mode = parseMarker(rest);
     this.lineStart = false;
-    return [mode === null ? { kind: "text", text: rest } : { kind: "mode", mode }];
+    return [markerEvent(rest) ?? { kind: "text", text: rest }];
   }
 }
 
 function couldBeMarker(line: string): boolean {
   if (line.length > MAX_MARKER) return false;
   const trimmed = line.trimStart();
-  return MARKER.startsWith(trimmed) || trimmed.startsWith(MARKER);
+  const markers = [MARKER, ...Object.values(END_LINES)];
+  return markers.some((marker) => marker.startsWith(trimmed) || trimmed.startsWith(marker));
 }
 
 function pushText(out: ModeEvent[], text: string): void {
@@ -143,4 +169,25 @@ export function parseCSV(text: string): string[][] {
     rows.push(row);
   }
   return rows;
+}
+
+// ModeState tracks the active mode and the sticky mode that a bounded block
+// returns to.
+export interface ModeState {
+  mode: Mode;
+  sticky: Mode;
+}
+
+export const TEXT_STATE: ModeState = { mode: "text", sticky: "text" };
+
+// step returns the state after an event and whether a new block starts. An
+// end line that does not close the active mode is plain text.
+export function step(state: ModeState, event: ModeEvent): { state: ModeState; changed: boolean } {
+  if (event.kind === "text") return { state, changed: false };
+  if (event.kind === "end") {
+    if (event.mode !== state.mode) return { state, changed: false };
+    return { state: { mode: state.sticky, sticky: state.sticky }, changed: true };
+  }
+  const mode: Mode = isMode(event.mode) ? event.mode : "text";
+  return { state: { mode, sticky: isBounded(mode) ? state.sticky : mode }, changed: true };
 }

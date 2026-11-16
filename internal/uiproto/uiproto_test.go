@@ -255,6 +255,15 @@ func TestRender(t *testing.T) {
 			rt.Fatal(err)
 		}
 
+		if end, ok := uiproto.EndLine(mode); ok {
+			trimmed, found := strings.CutSuffix(out, end+"\n")
+			if !found {
+				rt.Fatalf("render %q misses the end line", out)
+			}
+
+			out = trimmed
+		}
+
 		first, body, _ := strings.Cut(out, "\n")
 		if !strings.HasPrefix(first, uiproto.OutputMarker) || !strings.HasSuffix(first, mode) {
 			rt.Fatalf("render %q does not open with the mode line", out)

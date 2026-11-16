@@ -312,8 +312,19 @@ func OutputModes() []string {
 	return []string{OutputText, "markdown", "html", "json", "csv"}
 }
 
-// Render returns the output of `sherry render MODE`: a marker line for mode
-// and the content on whole lines. The mode holds until the next marker line.
+// EndLine returns the line that ends a bounded mode. A bounded mode ends at
+// that line and the mode before it resumes; other modes hold until the next
+// marker line. web/src/modes.ts mirrors it.
+func EndLine(mode string) (string, bool) {
+	if mode == "json" {
+		return "%% JSONEND", true
+	}
+
+	return "", false
+}
+
+// Render returns the output of `sherry render MODE`: a marker line for mode,
+// the content on whole lines and, for a bounded mode, its end line.
 func Render(mode, content string) (string, error) {
 	if !slices.Contains(OutputModes(), mode) {
 		return "", fmt.Errorf("render mode %q: %w: want one of %s", mode, ErrArgument, strings.Join(OutputModes(), ", "))
@@ -323,5 +334,10 @@ func Render(mode, content string) (string, error) {
 		content += "\n"
 	}
 
-	return OutputMarker + " " + mode + "\n" + content, nil
+	out := OutputMarker + " " + mode + "\n" + content
+	if end, ok := EndLine(mode); ok {
+		out += end + "\n"
+	}
+
+	return out, nil
 }

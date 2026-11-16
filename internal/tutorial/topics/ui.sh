@@ -33,4 +33,5 @@ echo "%% output: markdown"
 echo "## Results for *$QUERY*"
 echo "- rendered as **markdown**"
 printf '{"query":"%s","engine":"%s","tags":["a","b"]}\n' "$QUERY" "$ENGINE" | sherry render json
+echo "Back in **markdown**: the JSON block ended at its \`%% JSONEND\` line."
 printf 'engine,query\n%s,"%s"\n' "$ENGINE" "$QUERY" | sherry render csv

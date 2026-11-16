@@ -93,8 +93,11 @@ The text after the line renders as one block and updates while the cell
 runs.
 
 `sherry render MODE [TEXT...]` prints the mode line and then standard
-input, or TEXT when the input is empty. Later output keeps the mode;
-`sherry render text` switches back.
+input, or TEXT when the input is empty.
+
+`json` is bounded: a `%% JSONEND` line ends the block and the mode before
+it resumes. `sherry render json` prints that line. The other modes stick
+until the next `%% output:` line; `sherry render text` switches back.
 
 | Mode | Renders |
 | --- | --- |

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
-import { MARKER, MODES, ModeSplitter, parseCSV, prettyJSON, type ModeEvent } from "./modes.ts";
+import { END_LINES, isBounded, MARKER, MODES, ModeSplitter, parseCSV, prettyJSON, step, TEXT_STATE, type ModeEvent } from "./modes.ts";
 
 function run(chunks: string[]): ModeEvent[] {
   const splitter = new ModeSplitter();
@@ -92,6 +92,34 @@ test("parseCSV reads back quoted rows", () => {
       const quote = (f: string) => `"${f.replaceAll('"', '""')}"`;
       const text = rows.map((r) => r.map(quote).join(",")).join("\r\n");
       assert.deepEqual(parseCSV(text), rows);
+    }),
+  );
+});
+
+test("a bounded mode ends at its end line and the sticky mode resumes", () => {
+  const bounded = MODES.filter(isBounded);
+  const sticky = MODES.filter((m) => !isBounded(m));
+  fc.assert(
+    fc.property(fc.array(fc.constantFrom(...MODES)), fc.constantFrom(...sticky), fc.constantFrom(...bounded), (before, last, open) => {
+      let state = TEXT_STATE;
+      for (const mode of [...before, last]) state = step(state, { kind: "mode", mode }).state;
+      state = step(state, { kind: "mode", mode: open }).state;
+      assert.equal(state.mode, open);
+      const line = END_LINES[open] as string;
+      const closed = step(state, { kind: "end", mode: open, line });
+      assert.ok(closed.changed);
+      assert.equal(closed.state.mode, last);
+      assert.equal(step(closed.state, { kind: "end", mode: open, line }).changed, false);
+    }),
+  );
+});
+
+test("end lines split out of the stream at the start of a line", () => {
+  fc.assert(
+    fc.property(fc.constantFrom(...MODES.filter(isBounded)), plain, fc.array(fc.nat()), (mode, text, cuts) => {
+      const line = END_LINES[mode] as string;
+      const events = run(cut(`${text}\n${line}\n${text}${line}\n`, cuts));
+      assert.deepEqual(events.filter((e) => e.kind === "end").map((e) => e.mode), [mode]);
     }),
   );
 });
