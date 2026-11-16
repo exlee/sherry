@@ -41,6 +41,7 @@ const usage = `usage:
   sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
+  sherry ui output MODE         render the rest of stdout as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version
 `
@@ -115,6 +116,10 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%w: ui needs an element kind", errUsage)
 	}
 
+	if args[0] == outputCommand {
+		return outputMode(args[1:], stdout)
+	}
+
 	var body string
 
 	if args[0] == string(uiproto.KindHTML) && len(args) == 1 {
@@ -138,6 +143,26 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	if _, err := stdout.Write(encoded); err != nil {
 		return fmt.Errorf("write ui element: %w", err)
+	}
+
+	return nil
+}
+
+// outputCommand is `sherry ui output MODE`.
+const outputCommand = "output"
+
+func outputMode(args []string, stdout io.Writer) error {
+	if len(args) != 1 {
+		return fmt.Errorf("%w: ui output needs one MODE", errUsage)
+	}
+
+	line, err := uiproto.OutputLine(args[0])
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+
+	if _, err := io.WriteString(stdout, line); err != nil {
+		return fmt.Errorf("write output mode: %w", err)
 	}
 
 	return nil

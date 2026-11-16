@@ -3,7 +3,9 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { COLORS, Parser, type Style } from "./ansi.ts";
+import { Block } from "./blocks.ts";
 import { renderElement } from "./elements.ts";
+import { isMode, ModeSplitter } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
 
 // MAX_LINES bounds the rendered lines of one cell output.
@@ -32,6 +34,8 @@ export class TextOutput {
   private decoders = new Map<Stream, TextDecoder>();
   private line: HTMLElement | null = null;
   private lines = 0;
+  private modes = new ModeSplitter();
+  private block: Block | null = null;
 
   constructor() {
     this.root.className = "output text-output";
@@ -43,6 +47,8 @@ export class TextOutput {
     this.decoders.clear();
     this.line = null;
     this.lines = 0;
+    this.modes = new ModeSplitter();
+    this.block = null;
   }
 
   write(stream: Stream, bytes: Uint8Array): void {
@@ -50,8 +56,33 @@ export class TextOutput {
     if (!decoder) this.decoders.set(stream, (decoder = new TextDecoder("utf-8")));
     let parser = this.parsers.get(stream);
     if (!parser) this.parsers.set(stream, (parser = new Parser()));
-    const stderr = stream === "stderr";
-    for (const segment of parser.feed(decoder.decode(bytes, { stream: true }))) {
+    const text = decoder.decode(bytes, { stream: true });
+    if (stream === "stderr") {
+      this.writeText(parser, text, true);
+      return;
+    }
+    for (const event of this.modes.feed(text)) {
+      if (event.kind === "mode") this.setMode(event.mode);
+      else if (this.block) this.block.append(event.text);
+      else this.writeText(parser, event.text, false);
+    }
+  }
+
+  // setMode starts a block for the stdout text that follows a mode line.
+  private setMode(name: string): void {
+    this.line = null;
+    this.block = null;
+    if (!isMode(name)) {
+      this.note(`unknown output mode ${name}`, "note-error");
+      return;
+    }
+    if (name === "text") return;
+    this.block = new Block(name);
+    this.root.append(this.block.root);
+  }
+
+  private writeText(parser: Parser, text: string, stderr: boolean): void {
+    for (const segment of parser.feed(text)) {
       if (segment.kind === "newline") {
         this.currentLine();
         this.line = null;

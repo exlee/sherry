@@ -2,7 +2,10 @@ package uiproto_test
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -236,4 +239,28 @@ func BenchmarkSplitter(b *testing.B) {
 
 		_ = splitter.Flush()
 	}
+}
+
+// TestOutputLine checks that every mode gives one marker line and that
+// other names fail.
+func TestOutputLine(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		mode := rapid.SampledFrom(uiproto.OutputModes()).Draw(rt, "mode")
+
+		line, err := uiproto.OutputLine(mode)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		if !strings.HasPrefix(line, uiproto.OutputMarker) || !strings.HasSuffix(line, mode+"\n") || strings.Count(line, "\n") != 1 {
+			rt.Fatalf("line %q for mode %s", line, mode)
+		}
+
+		other := rapid.String().Filter(func(s string) bool { return !slices.Contains(uiproto.OutputModes(), s) }).Draw(rt, "other")
+		if _, err := uiproto.OutputLine(other); !errors.Is(err, uiproto.ErrArgument) {
+			rt.Fatalf("mode %q: %v", other, err)
+		}
+	})
 }

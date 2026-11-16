@@ -149,6 +149,17 @@ select, input, textarea {
 .text-output .line { min-height: 1.45em; }
 .text-output .stderr { color: var(--danger); }
 .note-error { color: var(--danger); }
+.output-block { margin: 4px 0; white-space: normal; }
+.output-markdown { font: 14px/1.5 var(--sans); }
+.output-markdown :first-child { margin-top: 0; }
+.output-markdown a { color: var(--accent); }
+.output-markdown pre, .output-markdown code { font-family: var(--mono); background: var(--surfaceAlt); border-radius: var(--radius); }
+.output-markdown pre { padding: 6px 8px; overflow: auto; white-space: pre; }
+.output-markdown table, .output-csv table { border-collapse: collapse; }
+.output-markdown th, .output-markdown td, .output-csv th, .output-csv td { border: 1px solid var(--border); padding: 2px 8px; text-align: left; }
+.output-csv th, .output-markdown th { background: var(--surfaceAlt); }
+.output-json pre { margin: 0; white-space: pre; }
+.output-json-broken { color: var(--muted); }
 .terminal-host { height: 340px; padding: 4px; background: var(--term-background, var(--surface)); }
 .terminal-elements:empty { display: none; }
 

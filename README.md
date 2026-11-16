@@ -79,7 +79,31 @@ functions are the cell's outputs. They are passed to later cells.
 sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
 sherry ui link URL [LABEL]
 sherry ui html '<b>hi</b>'        # or HTML on standard input
+sherry ui output MODE             # render the rest of stdout as MODE
 ```
+
+### Output modes
+
+A stdout line `%% output: MODE` sets how the rest of the stdout renders.
+`sherry ui output MODE` prints the same line. The text after the line
+renders as one block and updates while the cell runs.
+
+| Mode | Renders |
+| --- | --- |
+| `text` | plain terminal text (the default) |
+| `markdown` | Markdown, sanitized |
+| `html` | HTML in a sandboxed frame |
+| `json` | pretty JSON; also one JSON value per line |
+| `csv` | a table, the first row as header |
+
+```sh
+echo "%% output: markdown"
+echo "# Report"
+sherry ui output json
+curl -s https://api.github.com/repos/golang/go
+```
+
+Stderr stays plain text. An unknown mode shows an error and keeps text.
 
 The browser sends the form. `mode=tab` (the default) opens the result in a
 new tab. `mode=fetch` uses `fetch()` and shows the response inline, which

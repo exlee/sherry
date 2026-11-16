@@ -299,3 +299,24 @@ func appendText(events []Event, text []byte) []Event {
 
 	return append(events, Event{Text: slices.Clone(text)})
 }
+
+// OutputMarker starts a stdout line that sets how the browser renders the
+// rest of the output: `%% output: MODE`. web/src/modes.ts mirrors it.
+const OutputMarker = "%% output:"
+
+// OutputText is the mode of plain terminal text.
+const OutputText = "text"
+
+// OutputModes lists the output modes. web/src/modes.ts mirrors it.
+func OutputModes() []string {
+	return []string{OutputText, "markdown", "html", "json", "csv"}
+}
+
+// OutputLine returns the marker line for `sherry ui output MODE`.
+func OutputLine(mode string) (string, error) {
+	if !slices.Contains(OutputModes(), mode) {
+		return "", fmt.Errorf("output mode %q: %w: want one of %s", mode, ErrArgument, strings.Join(OutputModes(), ", "))
+	}
+
+	return OutputMarker + " " + mode + "\n", nil
+}

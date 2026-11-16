@@ -132,6 +132,12 @@ try {
   await navigate(uiURL);
   await waitFor(cdp, sessionId, `document.querySelector('.ui-form form[action^="https://duckduckgo.com"]')`, "sherry ui form rendered");
   await waitFor(cdp, sessionId, `document.querySelector('a.ui-link') && document.querySelector('iframe.ui-html')`, "sherry ui link and html rendered");
+  await waitFor(
+    cdp,
+    sessionId,
+    `!!(document.querySelector('.output-markdown h2 em') && document.querySelector('.output-json pre:not(.output-json-broken)')?.textContent.includes('\\n  ') && document.querySelector('.output-csv th'))`,
+    "output modes rendered markdown, pretty JSON and a CSV table",
+  );
   await screenshot("ui");
 
   await navigate(url);
