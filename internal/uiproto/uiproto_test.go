@@ -241,25 +241,43 @@ func BenchmarkSplitter(b *testing.B) {
 	}
 }
 
-// TestOutputLine checks that every mode gives one marker line and that
-// other names fail.
-func TestOutputLine(t *testing.T) {
+// TestRender checks that render wraps the content in marker lines for the
+// mode and back to text, and that other modes fail.
+func TestRender(t *testing.T) {
 	t.Parallel()
 
 	rapid.Check(t, func(rt *rapid.T) {
 		mode := rapid.SampledFrom(uiproto.OutputModes()).Draw(rt, "mode")
+		content := rapid.String().Draw(rt, "content")
 
-		line, err := uiproto.OutputLine(mode)
+		out, err := uiproto.Render(mode, content)
 		if err != nil {
 			rt.Fatal(err)
 		}
 
-		if !strings.HasPrefix(line, uiproto.OutputMarker) || !strings.HasSuffix(line, mode+"\n") || strings.Count(line, "\n") != 1 {
-			rt.Fatalf("line %q for mode %s", line, mode)
+		if content != "" && !strings.HasSuffix(out, "\n") {
+			rt.Fatalf("render %q does not end a line", out)
+		}
+
+		body := out
+		if mode != uiproto.OutputText {
+			lines := strings.SplitAfter(strings.TrimSuffix(out, "\n"), "\n")
+			first, last := lines[0], lines[len(lines)-1]
+
+			if !strings.HasPrefix(first, uiproto.OutputMarker) || !strings.Contains(first, mode) ||
+				!strings.HasPrefix(last, uiproto.OutputMarker) || !strings.Contains(last, uiproto.OutputText) {
+				rt.Fatalf("render %q misses the marker lines", out)
+			}
+
+			body = strings.Join(lines[1:len(lines)-1], "")
+		}
+
+		if strings.TrimSuffix(body, "\n") != strings.TrimSuffix(content, "\n") {
+			rt.Fatalf("body %q, content %q", body, content)
 		}
 
 		other := rapid.String().Filter(func(s string) bool { return !slices.Contains(uiproto.OutputModes(), s) }).Draw(rt, "other")
-		if _, err := uiproto.OutputLine(other); !errors.Is(err, uiproto.ErrArgument) {
+		if _, err := uiproto.Render(other, content); !errors.Is(err, uiproto.ErrArgument) {
 			rt.Fatalf("mode %q: %v", other, err)
 		}
 	})

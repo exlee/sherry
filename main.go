@@ -4,6 +4,7 @@
 //	sherry play FILE.sh     open FILE.sh read-only, code hidden
 //	sherry tutorial TOPIC   open a copy of a tutorial notebook
 //	sherry ui KIND ARGS   show a UI element in the output of a cell
+//	sherry render MODE    render standard input or the arguments as MODE
 //	sherry themes         list the color themes
 package main
 
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,7 +45,7 @@ const usage = `usage:
   sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
-  sherry ui output MODE         render the rest of stdout as text, markdown, html, json or csv
+  sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version
 `
@@ -85,6 +87,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return play(args[1:], stdout, stderr)
 	case "tutorial":
 		return tutorialCommand(args[1:], stdout, stderr)
+	case "render":
+		return render(args[1:], stdin, stdout)
 	case "ui":
 		return ui(args[1:], stdin, stdout)
 	case "themes":
@@ -120,10 +124,6 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%w: ui needs an element kind", errUsage)
 	}
 
-	if args[0] == outputCommand {
-		return outputMode(args[1:], stdout)
-	}
-
 	var body string
 
 	if args[0] == string(uiproto.KindHTML) && len(args) == 1 {
@@ -152,24 +152,53 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 	return nil
 }
 
-// outputCommand is `sherry ui output MODE`.
-const outputCommand = "output"
-
-func outputMode(args []string, stdout io.Writer) error {
-	if len(args) != 1 {
-		return fmt.Errorf("%w: ui output needs one MODE", errUsage)
+// render prints standard input, or the arguments when the input is empty or
+// a terminal, between `%% output:` lines for the mode.
+func render(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("%w: render needs a MODE", errUsage)
 	}
 
-	line, err := uiproto.OutputLine(args[0])
+	content, err := readInput(stdin)
+	if err != nil {
+		return err
+	}
+
+	if content == "" {
+		content = strings.Join(args[1:], " ")
+	}
+
+	out, err := uiproto.Render(args[0], content)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
 
-	if _, err := io.WriteString(stdout, line); err != nil {
-		return fmt.Errorf("write output mode: %w", err)
+	if _, err := io.WriteString(stdout, out); err != nil {
+		return fmt.Errorf("write render: %w", err)
 	}
 
 	return nil
+}
+
+// readInput reads stdin unless it is missing or an interactive terminal.
+func readInput(stdin io.Reader) (string, error) {
+	if stdin == nil {
+		return "", nil
+	}
+
+	if file, ok := stdin.(*os.File); ok {
+		info, err := file.Stat()
+		if err != nil || info.Mode()&os.ModeCharDevice != 0 {
+			return "", nil //nolint:nilerr // An unreadable stdin means no input.
+		}
+	}
+
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return "", fmt.Errorf("read input: %w", err)
+	}
+
+	return string(data), nil
 }
 
 type editFlags struct {

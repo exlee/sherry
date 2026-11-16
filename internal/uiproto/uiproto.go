@@ -312,11 +312,24 @@ func OutputModes() []string {
 	return []string{OutputText, "markdown", "html", "json", "csv"}
 }
 
-// OutputLine returns the marker line for `sherry ui output MODE`.
-func OutputLine(mode string) (string, error) {
+// Render returns content wrapped for `sherry render MODE`: a marker line for
+// mode, the content on whole lines, and a marker line that returns to text.
+func Render(mode, content string) (string, error) {
 	if !slices.Contains(OutputModes(), mode) {
-		return "", fmt.Errorf("output mode %q: %w: want one of %s", mode, ErrArgument, strings.Join(OutputModes(), ", "))
+		return "", fmt.Errorf("render mode %q: %w: want one of %s", mode, ErrArgument, strings.Join(OutputModes(), ", "))
 	}
 
-	return OutputMarker + " " + mode + "\n", nil
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+
+	if mode == OutputText {
+		return content, nil
+	}
+
+	return markerLine(mode) + content + markerLine(OutputText), nil
+}
+
+func markerLine(mode string) string {
+	return OutputMarker + " " + mode + "\n"
 }

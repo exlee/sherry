@@ -84,14 +84,16 @@ functions are the cell's outputs. They are passed to later cells.
 sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
 sherry ui link URL [LABEL]
 sherry ui html '<b>hi</b>'        # or HTML on standard input
-sherry ui output MODE             # render the rest of stdout as MODE
 ```
 
 ### Output modes
 
 A stdout line `%% output: MODE` sets how the rest of the stdout renders.
-`sherry ui output MODE` prints the same line. The text after the line
-renders as one block and updates while the cell runs.
+The text after the line renders as one block and updates while the cell
+runs.
+
+`sherry render MODE [TEXT...]` prints standard input, or TEXT when the
+input is empty, between a mode line and a line back to `text`.
 
 | Mode | Renders |
 | --- | --- |
@@ -104,8 +106,8 @@ renders as one block and updates while the cell runs.
 ```sh
 echo "%% output: markdown"
 echo "# Report"
-sherry ui output json
-curl -s https://api.github.com/repos/golang/go
+curl -s https://api.github.com/repos/golang/go | sherry render json
+sherry render markdown "**done**"
 ```
 
 Stderr stays plain text. An unknown mode shows an error and keeps text.

@@ -27,11 +27,10 @@ sherry ui html "<h3>HTML output</h3><p>Rendered in a sandboxed frame.</p>"
 
 # %% cell: output-modes
 # A line `%% output: MODE` renders the rest of stdout as text, markdown,
-# html, json or csv. `sherry ui output MODE` prints the same line.
+# html, json or csv. `sherry render MODE` wraps standard input, or its
+# arguments, in those lines.
 echo "%% output: markdown"
 echo "## Results for *$QUERY*"
 echo "- rendered as **markdown**"
-sherry ui output json
-printf '{"query":"%s","engine":"%s","tags":["a","b"]}\n' "$QUERY" "$ENGINE"
-sherry ui output csv
-printf 'engine,query\n%s,"%s"\n' "$ENGINE" "$QUERY"
+printf '{"query":"%s","engine":"%s","tags":["a","b"]}\n' "$QUERY" "$ENGINE" | sherry render json
+printf 'engine,query\n%s,"%s"\n' "$ENGINE" "$QUERY" | sherry render csv

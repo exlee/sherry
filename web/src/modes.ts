@@ -1,5 +1,5 @@
 // Output modes: a stdout line `%% output: MODE` switches how the rest of the
-// output renders. `sherry ui output MODE` prints the same line; see
+// output renders. `sherry render MODE` prints these lines around its input; see
 // internal/uiproto.
 
 // MARKER starts a mode line. Mirrors uiproto.OutputMarker.

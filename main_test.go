@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"axk.sh/sherry/internal/notebook"
 	"axk.sh/sherry/internal/shellast"
 	"axk.sh/sherry/internal/tutorial"
+	"axk.sh/sherry/internal/uiproto"
 )
 
 // TestEditCreatesEmptyNotebook checks that a missing file becomes a valid
@@ -103,6 +105,33 @@ func TestTutorialNeverOverwrites(t *testing.T) {
 
 		if got, _ := os.ReadFile(path); string(got) != content {
 			rt.Fatalf("file changed to %q", got)
+		}
+	})
+}
+
+// TestRenderPrefersStdin checks that `sherry render` prints standard input
+// when there is some, and the arguments otherwise.
+func TestRenderPrefersStdin(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		mode := rapid.SampledFrom(uiproto.OutputModes()).Draw(rt, "mode")
+		input := rapid.String().Draw(rt, "input")
+		words := rapid.SliceOf(rapid.StringMatching(`[a-z]{1,6}`)).Draw(rt, "words")
+
+		var out bytes.Buffer
+		if err := run(slices.Concat([]string{"render", mode}, words), strings.NewReader(input), &out, io.Discard); err != nil {
+			rt.Fatal(err)
+		}
+
+		content := input
+		if content == "" {
+			content = strings.Join(words, " ")
+		}
+
+		want, err := uiproto.Render(mode, content)
+		if err != nil || out.String() != want {
+			rt.Fatalf("render printed %q, want %q (%v)", out.String(), want, err)
 		}
 	})
 }
