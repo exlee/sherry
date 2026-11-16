@@ -1,0 +1,91 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"pgregory.net/rapid"
+
+	"axk.sh/sherry/internal/notebook"
+	"axk.sh/sherry/internal/shellast"
+	"axk.sh/sherry/internal/tutorial"
+)
+
+// TestEditCreatesEmptyNotebook checks that a missing file becomes a valid
+// notebook with one empty cell, not a tutorial.
+func TestEditCreatesEmptyNotebook(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "new.sh")
+
+	src, err := readOrCreate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := os.ReadFile(path)
+	if err != nil || string(saved) != src {
+		t.Fatalf("file %q (%v), returned %q", saved, err, src)
+	}
+
+	statements := 0
+
+	for _, cell := range notebook.Parse(src) {
+		if _, err := notebook.ParseMarker(cell.Marker); err != nil {
+			t.Fatal(err)
+		}
+
+		statements += shellast.Analyze(cell.Body).Statements
+	}
+
+	if statements != 0 {
+		t.Fatalf("new notebook has %d statements, want none", statements)
+	}
+}
+
+// TestTutorialListsTopics checks that `sherry tutorial` names every topic.
+func TestTutorialListsTopics(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	if err := run([]string{"tutorial"}, nil, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, topic := range tutorial.List() {
+		if !strings.Contains(out.String(), topic.Name) {
+			t.Fatalf("listing %q misses %s", out.String(), topic.Name)
+		}
+	}
+}
+
+// TestTutorialNeverOverwrites checks that -out refuses an existing file and
+// leaves its content alone.
+func TestTutorialNeverOverwrites(t *testing.T) {
+	t.Parallel()
+
+	topics := tutorial.List()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		topic := rapid.SampledFrom(topics).Draw(rt, "topic")
+		content := rapid.String().Draw(rt, "content")
+
+		path := filepath.Join(t.TempDir(), "mine.sh")
+		if err := os.WriteFile(path, []byte(content), newFileMode); err != nil {
+			rt.Fatal(err)
+		}
+
+		err := run([]string{"tutorial", topic.Name, "-no-open", "-out", path}, nil, io.Discard, io.Discard)
+		if err == nil {
+			rt.Fatalf("tutorial overwrote %s", path)
+		}
+
+		if got, _ := os.ReadFile(path); string(got) != content {
+			rt.Fatalf("file changed to %q", got)
+		}
+	})
+}

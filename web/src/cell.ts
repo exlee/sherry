@@ -94,6 +94,10 @@ export class Cell {
   private text = new TextOutput();
   private terminal: TerminalOutput | null = null;
   private deleteArmed = 0;
+  // Last rendered content; equal keys skip a rebuild.
+  private widgetKey = "";
+  private depsKey = "";
+  private errorsKey: string | null = null;
 
   constructor(view: CellView, private readonly host: CellHost, values: Record<string, string>) {
     this.view = view;
@@ -187,7 +191,14 @@ export class Cell {
     const kind = view.header.kind;
     this.root.dataset.kind = kind;
     this.runButton.disabled = view.analysis.statements === 0;
-    this.widgets.render(view.widgets ?? [], values);
+    // Saves echo the notebook back on every edit. Rebuild only what changed,
+    // or the page flickers and focused widgets lose focus.
+    const widgets = view.widgets ?? [];
+    const widgetKey = JSON.stringify(widgets.map(({ type, name, attrs }) => [type, name, attrs]));
+    if (widgetKey !== this.widgetKey) {
+      this.widgetKey = widgetKey;
+      this.widgets.render(widgets, values);
+    }
     this.renderStatus();
     this.renderErrors();
     if (kind === "pty" && !this.terminal) this.ensureTerminal();
@@ -200,9 +211,12 @@ export class Cell {
   // deps shows the inputs bound to earlier producers and the outputs.
   deps(known: Set<string>, knownFuncs: Set<string>): void {
     const a = this.view.analysis;
-    this.inputs.replaceChildren();
     const ins = (a.inputs ?? []).filter((name) => known.has(name));
     const calls = (a.calls ?? []).filter((name) => knownFuncs.has(name));
+    const depsKey = JSON.stringify([ins, calls, this.view.outputs, a.assigns, a.functions]);
+    if (depsKey === this.depsKey) return;
+    this.depsKey = depsKey;
+    this.inputs.replaceChildren();
     if (ins.length || calls.length) this.inputs.append(chip("reads", "label"));
     for (const name of ins) this.inputs.append(chip(`$${name}`, "in"));
     for (const name of calls) this.inputs.append(chip(`${name}()`, "in"));
@@ -308,6 +322,9 @@ export class Cell {
     if (this.view.headerError) messages.push(`marker: ${this.view.headerError}`);
     if (this.view.analysis.error) messages.push(this.view.analysis.error);
     for (const error of this.view.widgetErrors ?? []) messages.push(`line ${error.line + 1}: ${error.error}`);
+    const errorsKey = messages.join("\n");
+    if (errorsKey === this.errorsKey) return;
+    this.errorsKey = errorsKey;
     this.errors.replaceChildren(...messages.map((text) => Object.assign(document.createElement("div"), { textContent: text })));
     this.errors.hidden = messages.length === 0;
   }

@@ -1,8 +1,9 @@
 // End-to-end test of the editor in headless Chrome, driven over CDP.
 //
-// Starts `sherry edit` on a new notebook (the built-in template), opens it in
-// headless Chrome, checks that the cells run, moves the slider and checks
-// that the dependent cell reruns, then saves a screenshot.
+// Opens the widgets and ui tutorials in headless Chrome. Checks that the
+// cells run, that a slider change reruns the cells downstream, that a save
+// does not rebuild widgets (no flicker) and that `sherry ui` forms render.
+// Saves screenshots to e2e/out.
 //
 // Usage: node e2e/editor.mjs [SHERRY_BIN]   (CHROME=path overrides the browser)
 import { spawn } from "node:child_process";
@@ -50,8 +51,15 @@ class CDP {
     this.ws = new WebSocket(url);
     this.next = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     this.ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
+      if (msg.method) {
+        const listener = this.listeners.get(msg.method);
+        this.listeners.delete(msg.method);
+        listener?.(msg.params);
+        return;
+      }
       const waiter = this.pending.get(msg.id);
       if (!waiter) return;
       this.pending.delete(msg.id);
@@ -60,6 +68,10 @@ class CDP {
   }
   open() {
     return new Promise((ok) => this.ws.addEventListener("open", ok, { once: true }));
+  }
+  // once resolves on the next event named method.
+  once(method) {
+    return new Promise((ok) => this.listeners.set(method, ok));
   }
   send(method, params = {}, sessionId) {
     const id = this.next++;
@@ -86,9 +98,11 @@ async function waitFor(cdp, session, expr, what) {
 const text = (needle) => `document.body.innerText.includes(${JSON.stringify(needle)})`;
 
 try {
-  const notebook = join(dir, "demo.sh");
-  const url = await start(sherryBin, ["edit", "--no-open", "--run", notebook], /http:\/\/\S+/, "stdout");
-  step(`sherry at ${url}`);
+  const tutorial = (topic) =>
+    start(sherryBin, ["tutorial", topic, "--no-open", "--out", join(dir, `${topic}.sh`)], /http:\/\/\S+/, "stdout");
+  const url = await tutorial("widgets");
+  const uiURL = await tutorial("ui");
+  step(`sherry at ${url} and ${uiURL}`);
 
   const browserWS = await start(
     chrome,
@@ -98,23 +112,55 @@ try {
   );
   const cdp = new CDP(browserWS);
   await cdp.open();
-  const { targetId } = await cdp.send("Target.createTarget", { url });
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  await cdp.send("Page.enable", {}, sessionId);
   await cdp.send("Runtime.enable", {}, sessionId);
+  // The token URL redirects; the load event fires for the editor page.
+  const navigate = async (target) => {
+    const loaded = cdp.once("Page.loadEventFired");
+    await cdp.send("Page.navigate", { url: target }, sessionId);
+    await loaded;
+  };
+  const screenshot = async (name) => {
+    const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }, sessionId);
+    mkdirSync("e2e/out", { recursive: true });
+    writeFileSync(`e2e/out/${name}.png`, Buffer.from(shot.data, "base64"));
+    step(`screenshot e2e/out/${name}.png`);
+  };
 
-  await waitFor(cdp, sessionId, text("COUNT=5 QUERY=bash notebook ENGINE=ddg"), "first cell ran with widget defaults");
-  await waitFor(cdp, sessionId, text("words: 1 2 3 4 5"), "second cell read WORDS from the first cell");
+  await navigate(uiURL);
   await waitFor(cdp, sessionId, `document.querySelector('.ui-form form[action^="https://duckduckgo.com"]')`, "sherry ui form rendered");
+  await waitFor(cdp, sessionId, `document.querySelector('a.ui-link') && document.querySelector('iframe.ui-html')`, "sherry ui link and html rendered");
+  await screenshot("ui");
+
+  await navigate(url);
+  await waitFor(cdp, sessionId, text("COUNT=5 SCALE=1.5 NAME=sherry COLOR=green LOUD=false"), "first cell ran with widget defaults");
+  await waitFor(cdp, sessionId, text("total: 7.5"), "outputs flowed through two cells");
 
   await cdp.send("Runtime.evaluate", {
     expression: `(() => { const s = document.querySelector('input[type=range]'); s.value = "3"; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
   }, sessionId);
-  await waitFor(cdp, sessionId, `${text("words: 1 2 3 ")} && !${text("words: 1 2 3 4")}`, "slider change reran the dependent cell");
+  await waitFor(cdp, sessionId, text("total: 4.5"), "slider change reran the chain of dependent cells");
 
-  const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }, sessionId);
-  mkdirSync("e2e/out", { recursive: true });
-  writeFileSync("e2e/out/editor.png", Buffer.from(shot.data, "base64"));
-  step("screenshot e2e/out/editor.png");
+  // Typing saves the notebook and the server sends it back. The widgets and
+  // chips must stay the same DOM nodes, or the page flickers.
+  await cdp.send("Runtime.evaluate", {
+    expression: `(() => {
+      window.__slider = document.querySelector(".widgets input[type=range]");
+      window.__chip = document.querySelector(".dep-list .chip");
+      window.__rev = Number(document.documentElement.dataset.revision ?? 0);
+      const cell = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.includes("inputs"));
+      cell.querySelector(".cm-content").focus();
+    })()`,
+  }, sessionId);
+  await cdp.send("Input.insertText", { text: "# typed\n" }, sessionId);
+  await waitFor(cdp, sessionId, "Number(document.documentElement.dataset.revision ?? 0) > window.__rev", "edit was saved and echoed");
+  const kept = await cdp.send("Runtime.evaluate", { expression: "window.__slider.isConnected && window.__chip.isConnected" }, sessionId);
+  if (kept.result.value !== true) throw new Error("save echo rebuilt widgets or chips (flicker)");
+  step("ok: save echo kept widget and chip nodes");
+
+  await screenshot("widgets");
   step("passed");
 } catch (error) {
   console.error(`e2e: FAILED: ${error.message}`);

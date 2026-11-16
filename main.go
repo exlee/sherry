@@ -1,13 +1,13 @@
 // Command sherry edits bash scripts as reactive notebooks in the browser.
 //
-//	sherry edit FILE.sh   open FILE.sh in the browser editor
+//	sherry edit FILE.sh     open FILE.sh in the browser editor
+//	sherry tutorial TOPIC   open a copy of a tutorial notebook
 //	sherry ui KIND ARGS   show a UI element in the output of a cell
 //	sherry themes         list the color themes
 package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,14 +26,18 @@ import (
 	"axk.sh/sherry/internal/kernel"
 	"axk.sh/sherry/internal/server"
 	"axk.sh/sherry/internal/theme"
+	"axk.sh/sherry/internal/tutorial"
 	"axk.sh/sherry/internal/uiproto"
 )
 
-//go:embed template.sh
-var template string
+// emptyNotebook is the content of a notebook that `sherry edit` creates.
+const emptyNotebook = "#!/usr/bin/env bash\n\n# %% cell: main\n"
 
 const usage = `usage:
-  sherry edit [flags] FILE.sh   open FILE.sh in the browser editor
+  sherry edit [flags] FILE.sh   open FILE.sh in the browser editor; a missing FILE is created empty
+  sherry tutorial               list the tutorial topics
+  sherry tutorial TOPIC [flags] [-out FILE]
+                                open a copy of a tutorial notebook (in a temporary directory without -out)
   sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
@@ -74,6 +78,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "edit":
 		return edit(args[1:], stdout, stderr)
+	case "tutorial":
+		return tutorialCommand(args[1:], stdout, stderr)
 	case "ui":
 		return ui(args[1:], stdin, stdout)
 	case "themes":
@@ -141,30 +147,46 @@ type editFlags struct {
 	addr   string
 	theme  string
 	bash   string
+	out    string
 	noOpen bool
 	runAll bool
 }
 
-func edit(args []string, stdout, stderr io.Writer) error {
+// parseEditFlags parses the editor flags. Tutorials add -out and run their
+// cells on start by default.
+func parseEditFlags(command string, args []string, tutorial bool, stderr io.Writer) (editFlags, []string, error) {
 	var opts editFlags
 
-	flags := flag.NewFlagSet("edit", flag.ContinueOnError)
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opts.addr, "addr", "127.0.0.1:0", "listen address")
 	flags.StringVar(&opts.theme, "theme", theme.Default, "color theme (see `sherry themes`)")
 	flags.StringVar(&opts.bash, "bash", "bash", "bash executable")
 	flags.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
-	flags.BoolVar(&opts.runAll, "run", false, "run every cell on start")
+	flags.BoolVar(&opts.runAll, "run", tutorial, "run every cell on start")
 
-	if err := flags.Parse(args); err != nil {
-		return fmt.Errorf("edit: %w", err)
+	if tutorial {
+		flags.StringVar(&opts.out, "out", "", "write the tutorial to `FILE` instead of a temporary directory")
 	}
 
-	if flags.NArg() != 1 {
+	if err := flags.Parse(args); err != nil {
+		return opts, nil, fmt.Errorf("%s: %w", command, err)
+	}
+
+	return opts, flags.Args(), nil
+}
+
+func edit(args []string, stdout, stderr io.Writer) error {
+	opts, rest, err := parseEditFlags("edit", args, false, stderr)
+	if err != nil {
+		return err
+	}
+
+	if len(rest) != 1 {
 		return fmt.Errorf("%w: edit needs one FILE", errUsage)
 	}
 
-	path, err := filepath.Abs(flags.Arg(0))
+	path, err := filepath.Abs(rest[0])
 	if err != nil {
 		return fmt.Errorf("edit: %w", err)
 	}
@@ -174,6 +196,73 @@ func edit(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	return openEditor(path, src, opts, stdout, stderr)
+}
+
+func tutorialCommand(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		for _, topic := range tutorial.List() {
+			_, _ = fmt.Fprintf(stdout, "%-10s %s\n", topic.Name, topic.Summary)
+		}
+
+		return nil
+	}
+
+	topic, err := tutorial.Find(args[0])
+	if err != nil {
+		return fmt.Errorf("%w: %w (see `sherry tutorial`)", errUsage, err)
+	}
+
+	opts, rest, err := parseEditFlags("tutorial", args[1:], true, stderr)
+	if err != nil {
+		return err
+	}
+
+	if len(rest) > 0 {
+		return fmt.Errorf("%w: unexpected %q", errUsage, rest)
+	}
+
+	path, err := tutorialPath(topic.Name, opts.out)
+	if err != nil {
+		return err
+	}
+
+	// O_EXCL: a tutorial never overwrites an existing file.
+	//nolint:gosec // The user names the output file.
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, newFileMode)
+	if err != nil {
+		return fmt.Errorf("tutorial: %w", err)
+	}
+
+	_, writeErr := file.WriteString(topic.Source)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return fmt.Errorf("tutorial: %w", err)
+	}
+
+	_, _ = fmt.Fprintln(stdout, "sherry: tutorial copied to", path)
+
+	return openEditor(path, topic.Source, opts, stdout, stderr)
+}
+
+func tutorialPath(name, out string) (string, error) {
+	if out != "" {
+		path, err := filepath.Abs(out)
+		if err != nil {
+			return "", fmt.Errorf("tutorial: %w", err)
+		}
+
+		return path, nil
+	}
+
+	dir, err := os.MkdirTemp("", "sherry-tutorial-")
+	if err != nil {
+		return "", fmt.Errorf("tutorial: %w", err)
+	}
+
+	return filepath.Join(dir, name+".sh"), nil
+}
+
+func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) error {
 	themes, themeErrs := theme.Load(theme.UserDir())
 	for _, err := range themeErrs {
 		_, _ = fmt.Fprintln(stderr, "sherry: theme:", err)
@@ -255,11 +344,11 @@ func readOrCreate(path string) (string, error) {
 		return "", fmt.Errorf("edit: %w", err)
 	}
 
-	if err := os.WriteFile(path, []byte(template), newFileMode); err != nil {
+	if err := os.WriteFile(path, []byte(emptyNotebook), newFileMode); err != nil {
 		return "", fmt.Errorf("edit: create %s: %w", path, err)
 	}
 
-	return template, nil
+	return emptyNotebook, nil
 }
 
 func openBrowser(url string) {

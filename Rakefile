@@ -33,7 +33,7 @@ task :bench do
   sh "ruby scripts/bench.rb"
 end
 
-desc "Headless Chrome test of the editor; saves e2e/out/editor.png"
+desc "Headless Chrome test of the editor; saves e2e/out/*.png"
 task e2e: :build do
   sh "node e2e/editor.mjs ./sherry"
 end

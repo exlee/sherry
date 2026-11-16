@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# sherry tutorial: terminal cells for interactive programs
+#
+# A "# %% pty:" cell runs in a terminal. Press run, click the terminal and
+# type. Terminal cells never rerun on their own; they turn "stale" when an
+# input changes.
+
+# %% cell: config
+# @text GREETING default="hi from the notebook"
+export LOG_DIR=${TMPDIR:-/tmp}
+
+# %% pty: shell
+# An interactive shell. Widget values and exported variables such as
+# LOG_DIR reach the programs that the cell starts.
+echo "$GREETING"
+bash -i
+
+# %% pty: monitor
+# Full-screen programs work too. Quit with q.
+top

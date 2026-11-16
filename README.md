@@ -3,8 +3,14 @@
 Edit a bash script as a reactive notebook in the browser.
 
 ```sh
-sherry edit file.sh
+sherry edit file.sh        # a missing file is created with one empty cell
+sherry tutorial             # list the tutorials
+sherry tutorial widgets     # open a copy of a tutorial notebook
 ```
+
+Tutorials: `basics` (cells, setup, outputs), `widgets`, `ui` (forms, links,
+HTML) and `pty` (terminal cells). A tutorial is copied to a temporary
+directory, or to `-out FILE`, and its cells run on start.
 
 The file stays a plain bash script. Comment lines mark cells and widgets:
 
@@ -98,7 +104,7 @@ rake test         # unit and property tests (rapid, fast-check)
 rake integration  # real bash, PTY and WebSocket tests
 rake fuzz         # every fuzz target, 10s each
 rake bench        # benchmarks, skipped on high load
-rake e2e          # headless Chrome over CDP, saves e2e/out/editor.png
+rake e2e          # headless Chrome over CDP, saves e2e/out/*.png
 rake lint         # golangci-lint (all linters), nilaway, govulncheck
 rake check        # all of the above
 ```

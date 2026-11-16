@@ -40,12 +40,13 @@ linters:
       ignore-names: [k, c, t, w, r, b, i, n, ok, id, at, to, fn, rt, tb, lo, hi]
   exclusions:
     rules:
-      # Test tables are package-level data; test helpers launch go build.
+      # Test tables are package-level data; test helpers launch go build
+      # and read files from t.TempDir().
       - path: _test\.go
         linters: [gochecknoglobals, lll, varnamelen, funlen, cyclop, noctx]
       - path: _test\.go
         linters: [gosec]
-        text: G204
+        text: G204|G304
 
 formatters:
   enable:

@@ -177,6 +177,8 @@ class App implements CellHost {
     switch (message.type) {
       case "notebook":
         if (message.notebook) this.notebook(message.notebook.cells, message.notebook.values);
+        // Counts applied saves; the E2E test waits on it.
+        document.documentElement.dataset.revision = String(Number(document.documentElement.dataset.revision ?? 0) + 1);
         break;
       case "values":
         this.values = message.values ?? {};
