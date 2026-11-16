@@ -16,6 +16,9 @@ function plainText(text: string): string {
   return out;
 }
 
+// MARKDOWN_RENDERED is the event that a markdown block sends after it renders.
+export const MARKDOWN_RENDERED = "sherry:markdown";
+
 export class Block {
   readonly root = document.createElement("div");
   private text = "";
@@ -45,6 +48,7 @@ export class Block {
           link.target = "_blank";
           link.rel = "noopener noreferrer";
         }
+        this.root.dispatchEvent(new Event(MARKDOWN_RENDERED, { bubbles: true }));
         return;
       }
       case "html":

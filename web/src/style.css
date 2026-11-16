@@ -77,28 +77,24 @@ main { width: 100%; max-width: 1100px; margin: 0 auto; padding: 16px; min-width:
   background: var(--surface);
 }
 body.outline-open #outline { display: block; }
-.outline-title { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; padding: 0 8px 6px; }
+.outline-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; padding: 0 8px 6px; }
 #outline ol { list-style: none; margin: 0; padding: 0; }
 .outline-entry {
   display: block;
-  padding: 3px 8px 3px 10px;
-  border-left: 3px solid var(--border);
+  padding: 3px 8px 3px calc(10px + var(--depth, 0) * 12px);
+  border-left: 2px solid transparent;
   border-radius: 0 var(--radius) var(--radius) 0;
   color: var(--muted);
-  font: 12.5px var(--mono);
+  font-size: 13px;
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .outline-entry:hover { color: var(--text); background: var(--surfaceAlt); }
-.outline-entry.active { color: var(--text); background: var(--surfaceAlt); font-weight: 600; }
-.outline-entry[data-kind="setup"] { font-style: italic; }
-.outline-entry[data-status="running"] { border-left-color: var(--accent); }
-.outline-entry[data-status="queued"] { border-left-color: var(--muted); }
-.outline-entry[data-status="done"] { border-left-color: var(--success); }
-.outline-entry[data-status="failed"], .outline-entry[data-status="cancelled"] { border-left-color: var(--danger); }
-.outline-entry[data-status="stale"] { border-left-color: var(--warning); }
+.outline-entry.active { color: var(--text); border-left-color: var(--accent); }
+.outline-entry.outline-title { color: var(--text); font-weight: 600; white-space: normal; }
+.output-markdown :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: calc(var(--header-h, 44px) + 12px); }
 #outline-toggle[aria-expanded="true"] { border-color: var(--accent); }
 
 .btn {
@@ -139,7 +135,6 @@ select, input, textarea {
 .cell[data-status="failed"], .cell[data-status="cancelled"] { border-left-color: var(--danger); }
 .cell[data-status="stale"] { border-left-color: var(--warning); }
 .cell.delete-armed { outline: 2px solid var(--danger); }
-.cell.jumped { outline: 2px solid var(--accent); }
 
 .cell-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
 .marker {

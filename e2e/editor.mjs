@@ -138,6 +138,19 @@ try {
     `!!(document.querySelector('.output-markdown h2 em') && document.querySelector('.output-json pre:not(.output-json-broken)')?.textContent.includes('\\n  ') && document.querySelector('.output-csv th'))`,
     "output modes rendered markdown, pretty JSON and a CSV table",
   );
+  // The outline is the file title, then the headings of the markdown output.
+  await waitFor(
+    cdp,
+    sessionId,
+    `(() => {
+      const entries = [...document.querySelectorAll("#outline .outline-entry")];
+      const headings = [...document.querySelectorAll(".output-markdown :is(h1, h2, h3, h4, h5, h6)")];
+      return headings.length > 0 && entries.length === headings.length + 1
+        && entries[0].classList.contains("outline-title") && entries[0].classList.contains("active")
+        && headings.every((h, i) => entries[i + 1].textContent === h.textContent.trim());
+    })()`,
+    "outline lists the title and the markdown headings",
+  );
   await screenshot("ui");
 
   await navigate(url);
@@ -191,18 +204,6 @@ try {
   const kept = await cdp.send("Runtime.evaluate", { expression: "window.__slider.isConnected && window.__chip.isConnected" }, sessionId);
   if (kept.result.value !== true) throw new Error("save echo rebuilt widgets or chips (flicker)");
   step("ok: save echo kept widget and chip nodes");
-
-  // The outline lists every cell; a click scrolls the cell into view and
-  // marks the entry of the cell at the top as active.
-  await waitFor(cdp, sessionId, `document.querySelectorAll("#outline .outline-entry").length === document.querySelectorAll(".cell").length`, "outline has one entry per cell");
-  await cdp.send("Runtime.evaluate", { expression: `[...document.querySelectorAll("#outline .outline-entry")].at(-1).click()` }, sessionId);
-  await waitFor(
-    cdp,
-    sessionId,
-    `(() => { const cell = [...document.querySelectorAll(".cell")].at(-1); const r = cell.getBoundingClientRect(); return cell.classList.contains("jumped") && r.top >= 0 && r.top < innerHeight; })()`,
-    "outline click scrolled the last cell into view",
-  );
-  await waitFor(cdp, sessionId, `document.querySelector("#outline .outline-entry.active")`, "outline marks the cell in view");
 
   await screenshot("widgets");
 

@@ -1,8 +1,9 @@
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
+import { MARKDOWN_RENDERED } from "./blocks.ts";
 import { Cell, type CellHost } from "./cell.ts";
 import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
-import { Outline, activeIndex, outlineEntries } from "./outline.ts";
+import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 import { encodeBase64, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
@@ -12,10 +13,12 @@ const RECONNECT_MIN = 250;
 const RECONNECT_MAX = 5000;
 const THEME_KEY = "sherry.theme";
 const OUTLINE_KEY = "sherry.outline";
+// Headings of rendered markdown output that make the outline.
+const HEADINGS = ".output-markdown :is(h1, h2, h3, h4, h5, h6)";
+// A heading counts as reached this many pixels below the header.
+const SPY_SLACK = 16;
 // Width below which the outline starts hidden; it overlays the cells there.
 const OUTLINE_MIN_WIDTH = 900;
-// How long a cell stays outlined after a jump from the outline.
-const JUMP_FLASH = 900;
 
 // Shortcuts that work in play mode.
 const PLAY_ACTIONS: ReadonlySet<Action> = new Set<Action>(["run", "runStale", "interrupt", "focusTop", "focusBottom", "focusUp", "focusDown", "copy", "help"]);
@@ -63,8 +66,12 @@ class App implements CellHost {
   private clipboard: { marker: string; body: string } | null = null;
   private readonly header = document.querySelector("header.top") as HTMLElement;
   private readonly outlineToggle = document.getElementById("outline-toggle") as HTMLButtonElement;
-  private readonly outline = new Outline(document.getElementById("outline") as HTMLElement, (id) => this.jump(id));
+  private readonly outline = new Outline(document.getElementById("outline") as HTMLElement, (index) => this.jump(index));
   private spyFrame = 0;
+  private outlineFrame = 0;
+  private fileName = "";
+  // Scroll targets of the outline entries after the title.
+  private headings: HTMLElement[] = [];
   private readonly modeButton = document.getElementById("mode") as HTMLButtonElement;
   private play = false;
   // Locked: `sherry play` serves the page; the mode cannot change.
@@ -88,6 +95,8 @@ class App implements CellHost {
     new ResizeObserver(() => document.documentElement.style.setProperty("--header-h", `${this.header.offsetHeight}px`)).observe(this.header);
     window.addEventListener("scroll", () => this.scheduleSpy(), { passive: true });
     window.addEventListener("resize", () => this.scheduleSpy());
+    // Markdown blocks render on their own schedule; see blocks.ts.
+    this.list.addEventListener(MARKDOWN_RENDERED, () => this.scheduleOutline());
     this.connect();
   }
 
@@ -387,7 +396,7 @@ class App implements CellHost {
         break;
       default:
         if (message.cell) this.find(message.cell)?.event(message);
-        if (message.type === "status") this.renderOutline();
+        if (message.type === "status" || message.type === "clear") this.scheduleOutline();
     }
   }
 
@@ -400,6 +409,7 @@ class App implements CellHost {
 
     const name = hello.notebook.file.split("/").pop() ?? hello.notebook.file;
     this.file.textContent = name;
+    this.fileName = name;
     this.file.title = hello.notebook.file;
     document.title = `${name} · sherry`;
 
@@ -441,7 +451,7 @@ class App implements CellHost {
 
   // renderDeps refreshes the dependency chips and the outline.
   private renderDeps(): void {
-    this.renderOutline();
+    this.scheduleOutline();
     const known = new Set<string>();
     const funcs = new Set<string>();
     for (const cell of this.cells) {
@@ -455,8 +465,21 @@ class App implements CellHost {
     }
   }
 
+  // scheduleOutline rebuilds the outline once per frame.
+  private scheduleOutline(): void {
+    if (this.outlineFrame) return;
+    this.outlineFrame = window.requestAnimationFrame(() => {
+      this.outlineFrame = 0;
+      this.renderOutline();
+    });
+  }
+
   private renderOutline(): void {
-    this.outline.render(outlineEntries(this.cells.map((cell) => cell.view)));
+    this.headings = [...this.list.querySelectorAll<HTMLElement>(HEADINGS)];
+    const top = this.cells[0]?.source();
+    const preamble = top && top.marker === "" ? top.body : "";
+    const headings = this.headings.map((node) => ({ level: Number(node.tagName.slice(1)), text: node.textContent ?? "" }));
+    this.outline.render(outlineEntries(fileTitle(preamble, this.fileName), headings));
     this.scheduleSpy();
   }
 
@@ -466,24 +489,23 @@ class App implements CellHost {
     if (remember) storageSet(OUTLINE_KEY, open ? "1" : "0");
   }
 
-  private jump(id: string): void {
-    const cell = this.find(id);
-    if (!cell) return;
-    cell.root.scrollIntoView({ behavior: "smooth", block: "start" });
-    cell.root.classList.add("jumped");
-    window.setTimeout(() => cell.root.classList.remove("jumped"), JUMP_FLASH);
-    // The overlay outline on narrow screens would cover the cell.
+  // jump scrolls to the top for the title entry, else to the heading.
+  private jump(index: number): void {
+    const target = this.headings[index - 1];
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+    // The overlay outline on narrow screens would cover the heading.
     if (window.innerWidth < OUTLINE_MIN_WIDTH) this.showOutline(false, false);
   }
 
-  // scheduleSpy marks the outline entry of the topmost cell in view, once per frame.
+  // scheduleSpy marks the entry of the last heading above the header line, once per frame.
   private scheduleSpy(): void {
     if (this.spyFrame) return;
     this.spyFrame = window.requestAnimationFrame(() => {
       this.spyFrame = 0;
-      const index = activeIndex(this.cells.map((cell) => cell.root.getBoundingClientRect()), this.header.offsetHeight);
-      const cell = this.cells[index];
-      if (cell) this.outline.setActive(cell.id);
+      const line = this.header.offsetHeight + SPY_SLACK;
+      const tops = [-Infinity, ...this.headings.map((node) => node.getBoundingClientRect().top)];
+      this.outline.setActive(activeIndex(tops, line));
     });
   }
 

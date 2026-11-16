@@ -1,86 +1,96 @@
-// Notebook outline: one clickable entry per cell, with the entry of the cell
-// in view marked active. The pure helpers carry the logic; Outline only
-// renders.
+// Notebook outline, as in marimo: the file title, then the headings of the
+// rendered markdown output, indented by level. A click scrolls to the
+// heading; the entry of the heading at the top of the view is active. The
+// pure helpers carry the logic; Outline only renders.
 
-import type { CellView, Kind, Status } from "./protocol.ts";
+export interface Heading {
+  level: number; // 1..6
+  text: string;
+}
 
 export interface OutlineEntry {
-  id: string;
-  label: string;
-  kind: Kind;
-  status: Status;
+  depth: number; // 0 for the title and the top heading level
+  text: string;
 }
 
-export type OutlineSource = Pick<CellView, "id" | "header" | "status">;
-
-// outlineEntries names each cell by its marker name. Unnamed cells get the
-// kind and their 1-based position.
-export function outlineEntries(views: OutlineSource[]): OutlineEntry[] {
-  return views.map((view, index) => ({
-    id: view.id,
-    label: view.header.name.trim() || `${view.header.kind} ${index + 1}`,
-    kind: view.header.kind,
-    status: view.status,
-  }));
+// fileTitle returns the first comment line of the text above the first cell
+// marker, without the shebang and the "#". Without one it returns fallback.
+export function fileTitle(preamble: string, fallback: string): string {
+  for (const line of preamble.split("\n")) {
+    if (line.startsWith("#!")) continue;
+    const match = /^\s*#+\s*(.*?)\s*$/.exec(line);
+    if (match?.[1]) return match[1];
+  }
+  return fallback;
 }
 
-// activeIndex returns the index of the first box whose bottom is below the
-// line at offset, or the last box when every box is above the line. Boxes
-// are in document order. An empty list gives -1.
-export function activeIndex(boxes: { bottom: number }[], offset: number): number {
-  if (boxes.length === 0) return -1;
-  const index = boxes.findIndex((box) => box.bottom > offset);
-  return index < 0 ? boxes.length - 1 : index;
+// outlineEntries puts the title first and the headings after it. Heading
+// depth is relative to the smallest level present, so a notebook that starts
+// at "##" is not indented.
+export function outlineEntries(title: string, headings: Heading[]): OutlineEntry[] {
+  const top = Math.min(...headings.map((h) => h.level));
+  return [{ depth: 0, text: title }, ...headings.map((h) => ({ depth: h.level - top, text: h.text.trim() }))];
+}
+
+// activeIndex returns the index of the last target whose top is at or above
+// the line at offset. Tops are in document order. With no target above the
+// line it returns 0.
+export function activeIndex(tops: number[], offset: number): number {
+  let index = 0;
+  tops.forEach((top, i) => {
+    if (top <= offset) index = i;
+  });
+  return index;
 }
 
 export class Outline {
   readonly root: HTMLElement;
   private readonly list = document.createElement("ol");
-  private items = new Map<string, HTMLAnchorElement>();
+  private links: HTMLAnchorElement[] = [];
   private key = "";
-  private active = "";
-  private readonly jump: (id: string) => void;
+  private active = -1;
+  private readonly jump: (index: number) => void;
 
-  constructor(root: HTMLElement, jump: (id: string) => void) {
+  constructor(root: HTMLElement, jump: (index: number) => void) {
     this.root = root;
     this.jump = jump;
-    const title = document.createElement("div");
-    title.className = "outline-title";
-    title.textContent = "Outline";
-    this.root.append(title, this.list);
+    const label = document.createElement("div");
+    label.className = "outline-label";
+    label.textContent = "Outline";
+    this.root.append(label, this.list);
   }
 
   render(entries: OutlineEntry[]): void {
     const key = JSON.stringify(entries);
     if (key === this.key) return;
     this.key = key;
-    this.items = new Map();
+    this.active = -1;
+    this.links = entries.map((entry, index) => {
+      const link = document.createElement("a");
+      link.href = "#";
+      link.className = index === 0 ? "outline-entry outline-title" : "outline-entry";
+      link.style.setProperty("--depth", String(entry.depth));
+      link.title = entry.text;
+      link.textContent = entry.text;
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        this.jump(index);
+      });
+      return link;
+    });
     this.list.replaceChildren(
-      ...entries.map((entry) => {
-        const link = document.createElement("a");
-        link.href = `#${entry.id}`;
-        link.className = "outline-entry";
-        link.dataset.kind = entry.kind;
-        link.dataset.status = entry.status;
-        link.title = `${entry.label} · ${entry.status}`;
-        link.textContent = entry.label;
-        link.addEventListener("click", (event) => {
-          event.preventDefault();
-          this.jump(entry.id);
-        });
-        this.items.set(entry.id, link);
+      ...this.links.map((link) => {
         const item = document.createElement("li");
         item.append(link);
         return item;
       }),
     );
-    this.items.get(this.active)?.classList.add("active");
   }
 
-  setActive(id: string): void {
-    if (id === this.active) return;
-    this.items.get(this.active)?.classList.remove("active");
-    this.active = id;
-    this.items.get(id)?.classList.add("active");
+  setActive(index: number): void {
+    if (index === this.active) return;
+    this.links[this.active]?.classList.remove("active");
+    this.active = index;
+    this.links[index]?.classList.add("active");
   }
 }

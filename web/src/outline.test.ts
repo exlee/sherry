@@ -1,57 +1,57 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
-import { activeIndex, outlineEntries, type OutlineSource } from "./outline.ts";
-import type { Kind, Status } from "./protocol.ts";
+import { activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 
-const kinds: Kind[] = ["cell", "setup", "pty"];
-const statuses: Status[] = ["idle", "queued", "running", "done", "failed", "stale", "cancelled"];
+const word = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9 ]{0,20}[A-Za-z0-9]$|^[A-Za-z0-9]$/);
+const heading = fc.record({ level: fc.integer({ min: 1, max: 6 }), text: word });
 
-const source: fc.Arbitrary<OutlineSource> = fc.record({
-  id: fc.string(),
-  header: fc.record({ kind: fc.constantFrom(...kinds), name: fc.string(), attrs: fc.constant({}) }),
-  status: fc.constantFrom(...statuses),
-});
-
-test("outline has one entry per cell, in order, with id, kind and status", () => {
+test("title is the first comment line after the shebang", () => {
   fc.assert(
-    fc.property(fc.array(source), (views) => {
-      const entries = outlineEntries(views);
-      assert.equal(entries.length, views.length);
-      entries.forEach((entry, i) => {
-        assert.equal(entry.id, views[i]!.id);
-        assert.equal(entry.kind, views[i]!.header.kind);
-        assert.equal(entry.status, views[i]!.status);
-      });
+    fc.property(word, word, fc.array(word), (title, fallback, rest) => {
+      const preamble = ["#!/usr/bin/env bash", `# ${title}`, ...rest.map((line) => `# ${line}`)].join("\n");
+      assert.equal(fileTitle(preamble, fallback), title);
     }),
   );
 });
 
-test("named cells use the name; unnamed cells get distinct non-empty labels", () => {
+test("title falls back when the preamble has no comment text", () => {
   fc.assert(
-    fc.property(fc.array(source), (views) => {
-      const entries = outlineEntries(views);
-      const unnamed: string[] = [];
-      entries.forEach((entry, i) => {
-        const name = views[i]!.header.name.trim();
-        assert.ok(entry.label.length > 0);
-        if (name) assert.equal(entry.label, name);
-        else unnamed.push(entry.label);
-      });
-      assert.equal(new Set(unnamed).size, unnamed.length);
+    fc.property(word, fc.constantFrom("", "#!/bin/bash", "#!/bin/bash\n#\n\n", "echo hi"), (fallback, preamble) => {
+      assert.equal(fileTitle(preamble, fallback), fallback);
     }),
   );
 });
 
-test("active cell is the first one that reaches below the offset", () => {
-  const bottoms = fc.array(fc.integer({ min: -1000, max: 1000 })).map((list) => list.sort((a, b) => a - b).map((bottom) => ({ bottom })));
+test("entries: title first, then headings in order, smallest level at depth 0", () => {
   fc.assert(
-    fc.property(bottoms, fc.integer({ min: -1200, max: 1200 }), (boxes, offset) => {
-      const index = activeIndex(boxes, offset);
-      if (boxes.length === 0) return assert.equal(index, -1);
-      assert.ok(index >= 0 && index < boxes.length);
-      for (let i = 0; i < index; i++) assert.ok(boxes[i]!.bottom <= offset);
-      if (boxes[index]!.bottom <= offset) assert.equal(index, boxes.length - 1);
+    fc.property(word, fc.array(heading), (title, headings) => {
+      const entries = outlineEntries(title, headings);
+      assert.equal(entries.length, headings.length + 1);
+      assert.deepEqual(entries[0], { depth: 0, text: title });
+      const rest = entries.slice(1);
+      rest.forEach((entry, i) => {
+        assert.equal(entry.text, headings[i]!.text);
+        assert.ok(entry.depth >= 0);
+      });
+      if (rest.length) assert.equal(Math.min(...rest.map((e) => e.depth)), 0);
+      for (let i = 0; i < headings.length; i++) {
+        for (let j = 0; j < headings.length; j++) {
+          assert.equal(Math.sign(rest[i]!.depth - rest[j]!.depth), Math.sign(headings[i]!.level - headings[j]!.level));
+        }
+      }
+    }),
+  );
+});
+
+test("active entry is the last one at or above the offset", () => {
+  const tops = fc.array(fc.integer({ min: -1000, max: 1000 }), { minLength: 1 }).map((list) => list.sort((a, b) => a - b));
+  fc.assert(
+    fc.property(tops, fc.integer({ min: -1200, max: 1200 }), (list, offset) => {
+      const index = activeIndex(list, offset);
+      assert.ok(index >= 0 && index < list.length);
+      for (let i = index + 1; i < list.length; i++) assert.ok(list[i]! > offset);
+      if (index > 0) assert.ok(list[index]! <= offset);
     }),
   );
 });
