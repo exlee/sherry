@@ -301,6 +301,11 @@ export class Cell {
     this.terminal?.setTheme(theme);
   }
 
+  // setPlay makes the marker read-only; CSS hides the code in play mode.
+  setPlay(play: boolean): void {
+    this.marker.readOnly = play;
+  }
+
   focus(): void {
     this.editor.focus();
     this.root.scrollIntoView({ block: "nearest" });

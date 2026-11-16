@@ -66,6 +66,9 @@ const MsgHello = "hello"
 // ErrUnknownMessage is returned for a message type the server does not know.
 var ErrUnknownMessage = errors.New("unknown message type")
 
+// ErrReadOnly is returned for a save in play mode.
+var ErrReadOnly = errors.New("notebook is read-only in play mode")
+
 // ClientMessage is one action from the browser.
 type ClientMessage struct {
 	Type  string             `json:"type"`
@@ -83,6 +86,8 @@ type Hello struct {
 	Notebook kernel.Snapshot `json:"notebook"`
 	Themes   []theme.Theme   `json:"themes"`
 	Theme    string          `json:"theme"`
+	// Play locks the page in play mode: the code is hidden and saves fail.
+	Play bool `json:"play"`
 }
 
 // Kernel is the part of the kernel that the server uses.
@@ -156,6 +161,7 @@ type Server struct {
 	themes []theme.Theme
 	theme  string
 	token  string
+	play   bool
 	assets http.Handler
 }
 
@@ -167,6 +173,8 @@ type Config struct {
 	Theme  string
 	// Token is the access token; a random one is made when empty.
 	Token string
+	// Play serves the notebook read-only, without the code.
+	Play bool
 }
 
 // New returns the editor handler.
@@ -192,6 +200,7 @@ func New(cfg Config) (*Server, error) {
 		themes: cfg.Themes,
 		theme:  cfg.Theme,
 		token:  token,
+		play:   cfg.Play,
 		assets: http.FileServerFS(assets),
 	}, nil
 }
@@ -237,6 +246,12 @@ func (s *Server) Dispatch(msg ClientMessage) error {
 
 	switch msg.Type {
 	case MsgSave:
+		if s.play {
+			err = ErrReadOnly
+
+			break
+		}
+
 		err = s.kernel.Save(msg.Cells)
 	case MsgRun:
 		err = s.kernel.Run(msg.Cell, msg.Size)
@@ -291,7 +306,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	snap := s.kernel.SnapshotAnd(func() { s.hub.add(c) })
 	defer s.hub.remove(c)
 
-	hello, err := json.Marshal(Hello{Type: MsgHello, Notebook: snap, Themes: s.themes, Theme: s.theme})
+	hello, err := json.Marshal(Hello{Type: MsgHello, Notebook: snap, Themes: s.themes, Theme: s.theme, Play: s.play})
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "encode hello")
 

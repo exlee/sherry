@@ -17,6 +17,9 @@ const OUTLINE_MIN_WIDTH = 900;
 // How long a cell stays outlined after a jump from the outline.
 const JUMP_FLASH = 900;
 
+// Shortcuts that work in play mode.
+const PLAY_ACTIONS: ReadonlySet<Action> = new Set<Action>(["run", "runStale", "interrupt", "focusTop", "focusBottom", "focusUp", "focusDown", "copy", "help"]);
+
 function storageGet(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -62,8 +65,13 @@ class App implements CellHost {
   private readonly outlineToggle = document.getElementById("outline-toggle") as HTMLButtonElement;
   private readonly outline = new Outline(document.getElementById("outline") as HTMLElement, (id) => this.jump(id));
   private spyFrame = 0;
+  private readonly modeButton = document.getElementById("mode") as HTMLButtonElement;
+  private play = false;
+  // Locked: `sherry play` serves the page; the mode cannot change.
+  private locked = false;
 
   start(): void {
+    this.modeButton.addEventListener("click", () => this.setPlay(!this.play));
     document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll" }));
     document.getElementById("add")?.addEventListener("click", () => this.addAfter(this.cells[this.cells.length - 1]));
     this.themeSelect.addEventListener("change", () => this.pickTheme(this.themeSelect.value, true));
@@ -179,6 +187,8 @@ class App implements CellHost {
   // act runs an action. It returns false when the key should keep its
   // normal meaning.
   private act(action: Action, cell: Cell | undefined, command: boolean, active: Element | null): boolean {
+    // Play mode leaves the notebook as it is: no edits, no new or moved cells.
+    if (this.play && !PLAY_ACTIONS.has(action)) return false;
     const index = cell ? this.cells.indexOf(cell) : -1;
     const at = (i: number): Cell | undefined => this.cells[i];
     // Keep the mode: command mode selects, edit mode edits.
@@ -398,6 +408,18 @@ class App implements CellHost {
     this.cells = hello.notebook.cells.map((view) => new Cell(view, this, this.values));
     this.renderOrder();
     this.saved.textContent = "saved";
+    this.locked = hello.play;
+    if (this.locked) document.documentElement.dataset.locked = "";
+    this.setPlay(this.locked || this.play);
+  }
+
+  private setPlay(play: boolean): void {
+    if (this.locked && !play) return;
+    if (play) this.flushSave();
+    this.play = play;
+    document.documentElement.dataset.mode = play ? "play" : "edit";
+    this.modeButton.textContent = play ? "Edit" : "Play";
+    for (const cell of this.cells) cell.setPlay(play);
   }
 
   // notebook applies a saved notebook: metadata for known cells, while the

@@ -4,6 +4,7 @@ Edit a bash script as a reactive notebook in the browser.
 
 ```sh
 sherry edit file.sh        # a missing file is created with one empty cell
+sherry play file.sh        # read-only: code hidden, widgets and outputs shown
 sherry tutorial             # list the tutorials
 sherry tutorial widgets     # open a copy of a tutorial notebook
 ```
@@ -11,6 +12,10 @@ sherry tutorial widgets     # open a copy of a tutorial notebook
 Tutorials: `basics` (cells, setup, outputs), `widgets`, `ui` (forms, links,
 HTML) and `pty` (terminal cells). A tutorial is copied to a temporary
 directory, or to `-out FILE`, and its cells run on start.
+
+The Play button in `sherry edit` switches between editing and playing. Play
+hides the code and the editing tools; widgets, UI elements and outputs stay.
+`sherry play` stays in play mode and refuses saves.
 
 The file stays a plain bash script. Comment lines mark cells and widgets:
 

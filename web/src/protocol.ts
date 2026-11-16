@@ -81,6 +81,7 @@ export interface Hello {
   notebook: Snapshot;
   themes: Theme[];
   theme: string;
+  play: boolean;
 }
 
 export interface KernelEvent {

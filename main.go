@@ -1,6 +1,7 @@
 // Command sherry edits bash scripts as reactive notebooks in the browser.
 //
 //	sherry edit FILE.sh     open FILE.sh in the browser editor
+//	sherry play FILE.sh     open FILE.sh read-only, code hidden
 //	sherry tutorial TOPIC   open a copy of a tutorial notebook
 //	sherry ui KIND ARGS   show a UI element in the output of a cell
 //	sherry themes         list the color themes
@@ -35,6 +36,7 @@ const emptyNotebook = "#!/usr/bin/env bash\n\n# %% cell: main\n"
 
 const usage = `usage:
   sherry edit [flags] FILE.sh   open FILE.sh in the browser editor; a missing FILE is created empty
+  sherry play [flags] FILE.sh   open FILE.sh read-only: code hidden, widgets and outputs shown
   sherry tutorial               list the tutorial topics
   sherry tutorial TOPIC [flags] [-out FILE]
                                 open a copy of a tutorial notebook (in a temporary directory without -out)
@@ -79,6 +81,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "edit":
 		return edit(args[1:], stdout, stderr)
+	case "play":
+		return play(args[1:], stdout, stderr)
 	case "tutorial":
 		return tutorialCommand(args[1:], stdout, stderr)
 	case "ui":
@@ -175,6 +179,7 @@ type editFlags struct {
 	out    string
 	noOpen bool
 	runAll bool
+	play   bool
 }
 
 // parseEditFlags parses the editor flags. Tutorials add -out and run their
@@ -222,6 +227,32 @@ func edit(args []string, stdout, stderr io.Writer) error {
 	}
 
 	return openEditor(path, src, opts, stdout, stderr)
+}
+
+// play opens an existing notebook read-only. It never creates the file.
+func play(args []string, stdout, stderr io.Writer) error {
+	opts, rest, err := parseEditFlags("play", args, false, stderr)
+	if err != nil {
+		return err
+	}
+
+	if len(rest) != 1 {
+		return fmt.Errorf("%w: play needs one FILE", errUsage)
+	}
+
+	path, err := filepath.Abs(rest[0])
+	if err != nil {
+		return fmt.Errorf("play: %w", err)
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // The user names the notebook to play.
+	if err != nil {
+		return fmt.Errorf("play: %w", err)
+	}
+
+	opts.play = true
+
+	return openEditor(path, string(data), opts, stdout, stderr)
 }
 
 func tutorialCommand(args []string, stdout, stderr io.Writer) error {
@@ -310,7 +341,7 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 
 	defer k.Close()
 
-	srv, err := server.New(server.Config{Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme})
+	srv, err := server.New(server.Config{Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme, Play: opts.play})
 	if err != nil {
 		return fmt.Errorf("edit: %w", err)
 	}
@@ -327,7 +358,13 @@ func serve(ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editF
 	}
 
 	url := fmt.Sprintf("http://%s/?%s=%s", listener.Addr(), server.TokenParam, srv.Token())
-	_, _ = fmt.Fprintln(stdout, "sherry: editing at", url)
+
+	verb := "editing"
+	if opts.play {
+		verb = "playing"
+	}
+
+	_, _ = fmt.Fprintln(stdout, "sherry:", verb, "at", url)
 
 	httpServer := &http.Server{Handler: srv, ReadHeaderTimeout: ReadHeaderTimeout}
 

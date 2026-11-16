@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -44,6 +45,22 @@ func TestEditCreatesEmptyNotebook(t *testing.T) {
 
 	if statements != 0 {
 		t.Fatalf("new notebook has %d statements, want none", statements)
+	}
+}
+
+// TestPlayNeverCreatesFile checks that `sherry play` fails on a missing
+// file and leaves no file behind.
+func TestPlayNeverCreatesFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "missing.sh")
+
+	if err := run([]string{"play", "-no-open", path}, nil, io.Discard, io.Discard); err == nil {
+		t.Fatal("play opened a missing file")
+	}
+
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("play created %s: %v", path, err)
 	}
 }
 

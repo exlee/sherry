@@ -231,6 +231,19 @@ try {
   await press("H", "KeyH", MOD | SHIFT);
   await waitFor(cdp, sessionId, `document.getElementById("help").open && document.querySelectorAll("#help kbd").length > 0`, "Mod-Shift-h opened the shortcut help");
   await screenshot("shortcuts");
+
+  // Play mode hides the code and keeps widgets and outputs visible.
+  const shown = (selector) => `[...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => el.offsetParent !== null)`;
+  const playView = `!${shown(".cm-editor")} && ${shown(".widgets input")} && ${shown(".text-output")}`;
+  await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
+  await waitFor(cdp, sessionId, playView, "edit page toggled to play: code hidden, widgets and outputs shown");
+  await screenshot("play");
+  await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
+  await waitFor(cdp, sessionId, shown(".cm-editor"), "edit page toggled back to edit");
+
+  const playURL = await start(sherryBin, ["play", "--no-open", "--run", join(dir, "widgets.sh")], /http:\/\/\S+/, "stdout");
+  await navigate(playURL);
+  await waitFor(cdp, sessionId, `${playView} && !${shown("#mode")}`, "sherry play: code hidden, no edit toggle");
   step("passed");
 } catch (error) {
   console.error(`e2e: FAILED: ${error.message}`);
