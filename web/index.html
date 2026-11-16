@@ -12,15 +12,19 @@
       <span id="file"></span>
       <span id="saved"></span>
       <span class="spacer"></span>
+      <button id="outline-toggle" class="btn" type="button" title="Show or hide the outline" aria-controls="outline">Outline</button>
       <button id="run-all" class="btn primary" type="button" title="Run every cell">Run all</button>
       <select id="theme" title="Theme"></select>
       <button id="shortcuts" class="btn" type="button" title="Keyboard shortcuts">?</button>
       <span id="conn" title="connecting"></span>
     </header>
-    <main>
-      <div id="cells"></div>
-      <footer class="add"><button id="add" class="btn" type="button">+ Add cell</button></footer>
-    </main>
+    <div class="layout">
+      <nav id="outline" aria-label="Notebook outline"></nav>
+      <main>
+        <div id="cells"></div>
+        <footer class="add"><button id="add" class="btn" type="button">+ Add cell</button></footer>
+      </main>
+    </div>
     <div id="error" hidden></div>
     <dialog id="help" class="help"></dialog>
     <script src="app.js"></script>

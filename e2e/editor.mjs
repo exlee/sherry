@@ -192,6 +192,18 @@ try {
   if (kept.result.value !== true) throw new Error("save echo rebuilt widgets or chips (flicker)");
   step("ok: save echo kept widget and chip nodes");
 
+  // The outline lists every cell; a click scrolls the cell into view and
+  // marks the entry of the cell at the top as active.
+  await waitFor(cdp, sessionId, `document.querySelectorAll("#outline .outline-entry").length === document.querySelectorAll(".cell").length`, "outline has one entry per cell");
+  await cdp.send("Runtime.evaluate", { expression: `[...document.querySelectorAll("#outline .outline-entry")].at(-1).click()` }, sessionId);
+  await waitFor(
+    cdp,
+    sessionId,
+    `(() => { const cell = [...document.querySelectorAll(".cell")].at(-1); const r = cell.getBoundingClientRect(); return cell.classList.contains("jumped") && r.top >= 0 && r.top < innerHeight; })()`,
+    "outline click scrolled the last cell into view",
+  );
+  await waitFor(cdp, sessionId, `document.querySelector("#outline .outline-entry.active")`, "outline marks the cell in view");
+
   await screenshot("widgets");
 
   // Marimo shortcuts. Mod is Cmd on macOS, Ctrl elsewhere.

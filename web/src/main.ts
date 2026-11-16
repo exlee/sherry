@@ -2,6 +2,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import { Cell, type CellHost } from "./cell.ts";
 import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
+import { Outline, activeIndex, outlineEntries } from "./outline.ts";
 import { encodeBase64, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
@@ -10,6 +11,11 @@ const SAVE_DELAY = 600;
 const RECONNECT_MIN = 250;
 const RECONNECT_MAX = 5000;
 const THEME_KEY = "sherry.theme";
+const OUTLINE_KEY = "sherry.outline";
+// Width below which the outline starts hidden; it overlays the cells there.
+const OUTLINE_MIN_WIDTH = 900;
+// How long a cell stays outlined after a jump from the outline.
+const JUMP_FLASH = 900;
 
 function storageGet(key: string): string | null {
   try {
@@ -52,6 +58,10 @@ class App implements CellHost {
   private readonly mac = isMac(navigator.platform);
   // Cell copied or cut in command mode.
   private clipboard: { marker: string; body: string } | null = null;
+  private readonly header = document.querySelector("header.top") as HTMLElement;
+  private readonly outlineToggle = document.getElementById("outline-toggle") as HTMLButtonElement;
+  private readonly outline = new Outline(document.getElementById("outline") as HTMLElement, (id) => this.jump(id));
+  private spyFrame = 0;
 
   start(): void {
     document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll" }));
@@ -64,6 +74,12 @@ class App implements CellHost {
       if (event.target === this.help) this.help.close();
     });
     window.addEventListener("beforeunload", () => this.flushSave());
+    this.outlineToggle.addEventListener("click", () => this.showOutline(!document.body.classList.contains("outline-open"), true));
+    const stored = storageGet(OUTLINE_KEY);
+    this.showOutline(stored === null ? window.innerWidth >= OUTLINE_MIN_WIDTH : stored === "1", false);
+    new ResizeObserver(() => document.documentElement.style.setProperty("--header-h", `${this.header.offsetHeight}px`)).observe(this.header);
+    window.addEventListener("scroll", () => this.scheduleSpy(), { passive: true });
+    window.addEventListener("resize", () => this.scheduleSpy());
     this.connect();
   }
 
@@ -96,6 +112,7 @@ class App implements CellHost {
     this.cells = this.cells.filter((c) => c !== cell);
     cell.root.remove();
     cell.dispose();
+    this.renderDeps();
     this.save();
   }
 
@@ -360,7 +377,7 @@ class App implements CellHost {
         break;
       default:
         if (message.cell) this.find(message.cell)?.event(message);
-        if (message.type === "status") this.renderDeps();
+        if (message.type === "status") this.renderOutline();
     }
   }
 
@@ -400,7 +417,9 @@ class App implements CellHost {
     this.renderDeps();
   }
 
+  // renderDeps refreshes the dependency chips and the outline.
   private renderDeps(): void {
+    this.renderOutline();
     const known = new Set<string>();
     const funcs = new Set<string>();
     for (const cell of this.cells) {
@@ -412,6 +431,38 @@ class App implements CellHost {
       for (const name of produced.vars) known.add(name);
       for (const name of produced.funcs) funcs.add(name);
     }
+  }
+
+  private renderOutline(): void {
+    this.outline.render(outlineEntries(this.cells.map((cell) => cell.view)));
+    this.scheduleSpy();
+  }
+
+  private showOutline(open: boolean, remember: boolean): void {
+    document.body.classList.toggle("outline-open", open);
+    this.outlineToggle.setAttribute("aria-expanded", String(open));
+    if (remember) storageSet(OUTLINE_KEY, open ? "1" : "0");
+  }
+
+  private jump(id: string): void {
+    const cell = this.find(id);
+    if (!cell) return;
+    cell.root.scrollIntoView({ behavior: "smooth", block: "start" });
+    cell.root.classList.add("jumped");
+    window.setTimeout(() => cell.root.classList.remove("jumped"), JUMP_FLASH);
+    // The overlay outline on narrow screens would cover the cell.
+    if (window.innerWidth < OUTLINE_MIN_WIDTH) this.showOutline(false, false);
+  }
+
+  // scheduleSpy marks the outline entry of the topmost cell in view, once per frame.
+  private scheduleSpy(): void {
+    if (this.spyFrame) return;
+    this.spyFrame = window.requestAnimationFrame(() => {
+      this.spyFrame = 0;
+      const index = activeIndex(this.cells.map((cell) => cell.root.getBoundingClientRect()), this.header.offsetHeight);
+      const cell = this.cells[index];
+      if (cell) this.outline.setActive(cell.id);
+    });
   }
 
   private pickTheme(name: string, remember: boolean): void {
