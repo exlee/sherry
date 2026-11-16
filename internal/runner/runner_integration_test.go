@@ -5,6 +5,7 @@ package runner_test
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -219,4 +220,49 @@ func TestPTY(t *testing.T) {
 	if _, ok := result.Delta.Set[capture.Key{Kind: capture.Var, Name: "line"}]; !ok {
 		t.Fatalf("pty outputs %v", result.Delta.Set)
 	}
+}
+
+func assocBash(tb testing.TB) {
+	tb.Helper()
+
+	info, err := runner.DetectBash(tb.Context(), "")
+	if err != nil || !info.Assoc {
+		tb.Skipf("bash %q has no associative arrays: %v", info.Version, err)
+	}
+}
+
+// TestCellMap checks that ${CELL[name]} holds the stdout of each earlier cell
+// and that CELL is not an output of the cell.
+func TestCellMap(t *testing.T) {
+	t.Parallel()
+	assocBash(t)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		outputs := rapid.MapOfN(
+			rapid.StringMatching(`[A-Za-z0-9 _.'\[\]-]{1,10}`),
+			rapid.StringMatching(`[^\x00]{0,20}`), 0, 4,
+		).Draw(rt, "outputs")
+
+		body := `for k in "${!CELL[@]}"; do printf '%s\0%s\0' "$k" "${CELL[$k]}"; done`
+
+		result, output := run(t, runner.Spec{Body: body, Cells: outputs, Assoc: true})
+		if result.Exit != 0 {
+			rt.Fatalf("exit %d: %s", result.Exit, output.text(runner.Stderr))
+		}
+
+		got := map[string]string{}
+		fields := strings.Split(output.text(runner.Stdout), "\x00")
+
+		for i := 0; i+1 < len(fields); i += 2 {
+			got[fields[i]] = fields[i+1]
+		}
+
+		if !maps.Equal(got, outputs) {
+			rt.Fatalf("CELL = %q, want %q", got, outputs)
+		}
+
+		if _, ok := result.Delta.Set[capture.Key{Kind: capture.Var, Name: runner.CellVar}]; ok {
+			rt.Fatalf("CELL is an output: %v", result.Delta.Keys())
+		}
+	})
 }

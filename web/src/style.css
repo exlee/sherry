@@ -244,3 +244,13 @@ footer.add { text-align: center; padding: 8px 0 40px; }
 .help td { padding: 3px 0; vertical-align: top; }
 .help td:first-child { width: 40%; }
 .help kbd { font: 12px var(--mono); padding: 1px 6px; margin-right: 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--surfaceAlt); }
+
+#bash-warning {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--warning);
+  cursor: help;
+}

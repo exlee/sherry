@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"axk.sh/sherry/internal/kernel"
+	"axk.sh/sherry/internal/runner"
 	"axk.sh/sherry/internal/server"
 	"axk.sh/sherry/internal/theme"
 	"axk.sh/sherry/internal/tutorial"
@@ -365,8 +366,14 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	shell, err := runner.DetectBash(ctx, opts.bash)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sherry: %v\n", err)
+	}
+
 	hub := server.NewHub()
-	k := kernel.New(kernel.Config{Path: path, Bash: opts.bash, Bin: bin, Env: os.Environ(), Emit: hub.Emit}, src)
+	cfg := kernel.Config{Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Emit: hub.Emit}
+	k := kernel.New(cfg, src)
 
 	defer k.Close()
 

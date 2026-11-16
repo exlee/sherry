@@ -220,3 +220,56 @@ func TestLastOutput(t *testing.T) {
 		t.Fatalf("reader printed %q after change, producer printed %q", got, producer)
 	}
 }
+
+const cellMapNotebook = `#!/usr/bin/env bash
+# %% cell: producer
+# @slider N min=0 max=10 default=1
+echo "n=$N"
+# %% cell: middle
+echo middle
+# %% cell: reader
+echo "got ${CELL[producer]}"
+`
+
+// TestCellMapReader checks that ${CELL[name]} holds the stdout of a named
+// earlier cell and that the reader reruns when that stdout changes.
+func TestCellMapReader(t *testing.T) {
+	t.Parallel()
+
+	shell, err := runner.DetectBash(t.Context(), "")
+	if err != nil || !shell.Assoc {
+		t.Skipf("bash %q has no associative arrays: %v", shell.Version, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "nb.sh")
+	rec := recorder{events: make(chan kernel.Event, 1024)}
+	k := kernel.New(kernel.Config{Path: path, Shell: shell, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, cellMapNotebook)
+	t.Cleanup(k.Close)
+
+	cell := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cell["producer"], cell["middle"], cell["reader"])
+
+	check := func() {
+		t.Helper()
+
+		producer := strings.TrimRight(logText(k.Snapshot(), cell["producer"]), "\n")
+		if got := logText(k.Snapshot(), cell["reader"]); !strings.Contains(got, producer) {
+			t.Fatalf("reader printed %q, producer printed %q", got, producer)
+		}
+	}
+
+	check()
+
+	if err := k.SetWidget("N", "4"); err != nil {
+		t.Fatal(err)
+	}
+
+	runs := rec.waitIdle(t, cell["producer"], cell["reader"])
+	if runs[cell["reader"]] != 1 || runs[cell["middle"]] != 0 {
+		t.Fatalf("runs %v", runs)
+	}
+
+	check()
+}

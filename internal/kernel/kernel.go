@@ -88,6 +88,9 @@ type Config struct {
 	// Path is the notebook file. Save writes to it.
 	Path string
 	Bash string
+	// Shell is the detected version of Bash. Without associative arrays the
+	// cells get no CELL array.
+	Shell runner.BashInfo
 	// Bin is the sherry executable for the `sherry` function in cells.
 	Bin string
 	Env []string
@@ -150,6 +153,7 @@ type Snapshot struct {
 	File   string            `json:"file"`
 	Cells  []CellView        `json:"cells"`
 	Values map[string]string `json:"values"`
+	Bash   runner.BashInfo   `json:"bash"`
 }
 
 // CellInput is one cell sent by the browser on save. An empty or unknown ID
@@ -179,6 +183,15 @@ type cell struct {
 }
 
 func (c *cell) kind() notebook.Kind { return c.view.Header.Kind }
+
+// name is the header name of the cell, or its ID when the header has none.
+func (c *cell) name() string {
+	if c.view.Header.Name != "" {
+		return c.view.Header.Name
+	}
+
+	return c.view.ID
+}
 
 func (c *cell) runnable() bool {
 	return c.view.HeaderError == "" && c.view.Analysis.Err == "" && c.view.Analysis.Statements > 0
@@ -476,7 +489,7 @@ func (k *Kernel) newCell(input CellInput) *cell {
 }
 
 func (k *Kernel) snapshot() Snapshot {
-	snap := Snapshot{File: k.cfg.Path, Values: k.copyValues()}
+	snap := Snapshot{File: k.cfg.Path, Values: k.copyValues(), Bash: k.cfg.Shell}
 
 	for _, c := range k.cells {
 		view := c.view
@@ -745,11 +758,11 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		PTY:     c.kind() == notebook.KindPTY,
 		Size:    size,
 		Restore: capture.Delta{Set: map[capture.Key]string{}},
+		Cells:   map[string]string{},
+		Assoc:   k.cfg.Shell.Assoc,
 	}
 
-	if spec.Name == "" {
-		spec.Name = c.view.ID
-	}
+	spec.Name = c.name()
 
 	for _, other := range k.cells {
 		if other == c {
@@ -761,6 +774,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		}
 
 		spec.Last = other.stdout
+		spec.Cells[other.name()] = other.stdout
 
 		if other.hasDelta {
 			spec.Restore = spec.Restore.Then(other.delta)
@@ -884,6 +898,10 @@ func (k *Kernel) finish(c *cell, run *activeRun, result runner.Result) {
 		c.stdout = stdout
 
 		k.propagateLast(index)
+
+		if k.cfg.Shell.Assoc {
+			k.propagate(index, []capture.Key{CellKey}, false)
+		}
 	}
 }
 

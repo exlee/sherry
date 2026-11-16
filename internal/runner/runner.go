@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -90,6 +91,11 @@ type Spec struct {
 	Restore capture.Delta
 	// Last is the stdout of the previous cell. The cell body sees it as $_.
 	Last string
+	// Cells maps the names of the earlier cells to their stdout. The cell
+	// body sees it as the associative array CELL when Assoc is set.
+	Cells map[string]string
+	// Assoc is set when the bash has associative arrays (bash 4 and later).
+	Assoc bool
 	// Name labels the cell in bash error messages.
 	Name string
 	Body string
@@ -182,6 +188,14 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 		return runFiles{}, err
 	}
 
+	cells := ""
+	if spec.Assoc {
+		cells, err = CellScript(spec.Cells)
+		if err != nil {
+			return runFiles{}, err
+		}
+	}
+
 	bodyDir := filepath.Join(dir, "cells")
 	if err := os.Mkdir(bodyDir, dirMode); err != nil {
 		return runFiles{}, fmt.Errorf("run dir: %w", err)
@@ -190,6 +204,7 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 	paths := map[string]string{
 		filepath.Join(dir, "widgets.sh"):   prelude,
 		filepath.Join(dir, "restore.sh"):   spec.Restore.Script(),
+		filepath.Join(dir, "cellmap.sh"):   cells,
 		filepath.Join(dir, "last"):         spec.Last,
 		filepath.Join(bodyDir, "setup.sh"): spec.Setup,
 		filepath.Join(bodyDir, name+".sh"): spec.Body,
@@ -224,6 +239,66 @@ func widgetScript(values map[string]string) (string, error) {
 	return b.String(), nil
 }
 
+// CellVar is the associative array that holds the stdout of earlier cells.
+const CellVar = "CELL"
+
+// CellScript declares CellVar with the stdout of every cell in outputs.
+func CellScript(outputs map[string]string) (string, error) {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "declare -A %s=(", CellVar)
+
+	for _, name := range slices.Sorted(maps.Keys(outputs)) {
+		value, err := words.Quote(outputs[name])
+		if err != nil {
+			return "", fmt.Errorf("cell %s output: %w", name, err)
+		}
+
+		fmt.Fprintf(&b, "[%s]=%s ", singleQuote(name), value)
+	}
+
+	b.WriteString(")\n")
+
+	return b.String(), nil
+}
+
+// singleQuote always quotes s, so that a "]" in an array key stays in the key.
+func singleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// AssocMajor is the first bash major version with associative arrays.
+const AssocMajor = 4
+
+// BashInfo describes the bash that runs the cells.
+type BashInfo struct {
+	Version string `json:"version"`
+	// Assoc is true when the bash has associative arrays.
+	Assoc bool `json:"assoc"`
+}
+
+// ParseBashVersion reads $BASH_VERSION, for example "5.2.37(1)-release".
+func ParseBashVersion(version string) BashInfo {
+	majorText, _, _ := strings.Cut(version, ".")
+	major, err := strconv.Atoi(majorText)
+
+	return BashInfo{Version: version, Assoc: err == nil && major >= AssocMajor}
+}
+
+// DetectBash asks bash for its version.
+func DetectBash(ctx context.Context, bash string) (BashInfo, error) {
+	if bash == "" {
+		bash = "bash"
+	}
+
+	out, err := exec.CommandContext(ctx, bash, "--noprofile", "--norc", "-c", `printf %s "$BASH_VERSION"`).Output()
+	if err != nil {
+		return BashInfo{}, fmt.Errorf("bash version: %w", err)
+	}
+
+	return ParseBashVersion(string(out)), nil
+}
+
 // driverScript is the script that bash runs. The cell body is sourced so
 // that `return` ends the cell and errors name the cell file. The `:` line
 // right before the body sets $_ to the stdout of the previous cell.
@@ -234,6 +309,7 @@ export -f sherry
 source "$` + EnvDir + `/widgets.sh"
 source "$` + EnvDir + `/cells/setup.sh"
 source "$` + EnvDir + `/restore.sh"
+source "$` + EnvDir + `/cellmap.sh"
 __sherry_snap "$` + EnvDir + `/before"
 trap '__sherry_rc=$?; __sherry_snap "$` + EnvDir + `/after"; exit $__sherry_rc' EXIT
 : "$(< "$` + EnvDir + `/last")"

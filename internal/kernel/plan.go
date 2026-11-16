@@ -4,10 +4,14 @@ import (
 	"slices"
 
 	"axk.sh/sherry/internal/capture"
+	"axk.sh/sherry/internal/runner"
 )
 
 // LastKey is $_, which holds the stdout of the previous cell.
 var LastKey = capture.Key{Kind: capture.Var, Name: "_"} //nolint:gochecknoglobals // Read-only key.
+
+// CellKey is $CELL, the stdout of the earlier cells by name.
+var CellKey = capture.Key{Kind: capture.Var, Name: runner.CellVar} //nolint:gochecknoglobals // Read-only key.
 
 // Node is the scheduling view of one cell.
 type Node struct {

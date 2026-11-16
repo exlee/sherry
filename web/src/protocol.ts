@@ -67,6 +67,12 @@ export interface Snapshot {
   file: string;
   cells: CellView[];
   values: Record<string, string>;
+  bash: BashInfo;
+}
+
+export interface BashInfo {
+  version: string;
+  assoc: boolean;
 }
 
 export interface Theme {

@@ -1,10 +1,11 @@
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import { MARKDOWN_RENDERED } from "./blocks.ts";
+import { bashWarning } from "./bash.ts";
 import { Cell, type CellHost } from "./cell.ts";
 import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
 import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
-import { encodeBase64, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
+import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
 const SAVE_DELAY = 600;
@@ -60,6 +61,7 @@ class App implements CellHost {
   private readonly conn = document.getElementById("conn") as HTMLElement;
   private readonly themeSelect = document.getElementById("theme") as HTMLSelectElement;
   private readonly errorBar = document.getElementById("error") as HTMLElement;
+  private readonly bashWarning = document.getElementById("bash-warning") as HTMLElement;
   private readonly help = document.getElementById("help") as HTMLDialogElement;
   private readonly mac = isMac(navigator.platform);
   // Cell copied or cut in command mode.
@@ -412,6 +414,7 @@ class App implements CellHost {
     this.fileName = name;
     this.file.title = hello.notebook.file;
     document.title = `${name} · sherry`;
+    this.showBash(hello.notebook.bash);
 
     for (const cell of this.cells) cell.dispose();
     this.values = hello.notebook.values;
@@ -421,6 +424,14 @@ class App implements CellHost {
     this.locked = hello.play;
     if (this.locked) document.documentElement.dataset.locked = "";
     this.setPlay(this.locked || this.play);
+  }
+
+  // showBash warns in the corner when the bash has no associative arrays,
+  // so cells get no ${CELL[name]}.
+  private showBash(bash: BashInfo): void {
+    const warning = bashWarning(bash);
+    this.bashWarning.hidden = warning === "";
+    this.bashWarning.title = warning;
   }
 
   private setPlay(play: boolean): void {
