@@ -69,13 +69,19 @@ func (r recorder) waitIdle(t *testing.T, want ...string) map[string]int {
 func open(t *testing.T) (*kernel.Kernel, recorder) {
 	t.Helper()
 
+	return openSource(t, reactiveNotebook)
+}
+
+func openSource(t *testing.T, src string) (*kernel.Kernel, recorder) {
+	t.Helper()
+
 	path := filepath.Join(t.TempDir(), "nb.sh")
-	if err := os.WriteFile(path, []byte(reactiveNotebook), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	rec := recorder{events: make(chan kernel.Event, 1024)}
-	k := kernel.New(kernel.Config{Path: path, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, reactiveNotebook)
+	k := kernel.New(kernel.Config{Path: path, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, src)
 	t.Cleanup(k.Close)
 
 	return k, rec
@@ -171,5 +177,46 @@ func TestSaveKeepsOutputs(t *testing.T) {
 		if view.ID == cell["source"] && len(view.Outputs) == 0 {
 			t.Fatalf("source lost outputs after save")
 		}
+	}
+}
+
+const lastOutputNotebook = `#!/usr/bin/env bash
+# %% cell: producer
+# @slider N min=0 max=10 default=1
+echo "n=$N"
+# %% setup:
+true
+# %% cell: reader
+echo "got $_"
+`
+
+// TestLastOutput checks that $_ holds the stdout of the previous cell and
+// that the reader reruns when that stdout changes.
+func TestLastOutput(t *testing.T) {
+	t.Parallel()
+
+	k, rec := openSource(t, lastOutputNotebook)
+	cell := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cell["producer"], cell["reader"])
+
+	producer := strings.TrimRight(logText(k.Snapshot(), cell["producer"]), "\n")
+	if got := logText(k.Snapshot(), cell["reader"]); !strings.Contains(got, producer) {
+		t.Fatalf("reader printed %q, producer printed %q", got, producer)
+	}
+
+	if err := k.SetWidget("N", "4"); err != nil {
+		t.Fatal(err)
+	}
+
+	runs := rec.waitIdle(t, cell["producer"], cell["reader"])
+	if runs[cell["reader"]] != 1 {
+		t.Fatalf("runs %v", runs)
+	}
+
+	producer = strings.TrimRight(logText(k.Snapshot(), cell["producer"]), "\n")
+	if got := logText(k.Snapshot(), cell["reader"]); !strings.Contains(got, producer) {
+		t.Fatalf("reader printed %q after change, producer printed %q", got, producer)
 	}
 }

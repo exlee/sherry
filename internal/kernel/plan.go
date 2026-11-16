@@ -6,6 +6,9 @@ import (
 	"axk.sh/sherry/internal/capture"
 )
 
+// LastKey is $_, which holds the stdout of the previous cell.
+var LastKey = capture.Key{Kind: capture.Var, Name: "_"} //nolint:gochecknoglobals // Read-only key.
+
 // Node is the scheduling view of one cell.
 type Node struct {
 	// Inputs are the variables the cell reads before it assigns them.

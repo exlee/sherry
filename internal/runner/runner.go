@@ -88,6 +88,8 @@ type Spec struct {
 	Setup string
 	// Restore carries the outputs of the earlier cells.
 	Restore capture.Delta
+	// Last is the stdout of the previous cell. The cell body sees it as $_.
+	Last string
 	// Name labels the cell in bash error messages.
 	Name string
 	Body string
@@ -188,6 +190,7 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 	paths := map[string]string{
 		filepath.Join(dir, "widgets.sh"):   prelude,
 		filepath.Join(dir, "restore.sh"):   spec.Restore.Script(),
+		filepath.Join(dir, "last"):         spec.Last,
 		filepath.Join(bodyDir, "setup.sh"): spec.Setup,
 		filepath.Join(bodyDir, name+".sh"): spec.Body,
 		filepath.Join(dir, "driver.sh"):    driverScript(name),
@@ -222,7 +225,8 @@ func widgetScript(values map[string]string) (string, error) {
 }
 
 // driverScript is the script that bash runs. The cell body is sourced so
-// that `return` ends the cell and errors name the cell file.
+// that `return` ends the cell and errors name the cell file. The `:` line
+// right before the body sets $_ to the stdout of the previous cell.
 func driverScript(name string) string {
 	return capture.SnapshotFunc() + `
 sherry() { "$` + EnvBin + `" "$@"; }
@@ -232,6 +236,7 @@ source "$` + EnvDir + `/cells/setup.sh"
 source "$` + EnvDir + `/restore.sh"
 __sherry_snap "$` + EnvDir + `/before"
 trap '__sherry_rc=$?; __sherry_snap "$` + EnvDir + `/after"; exit $__sherry_rc' EXIT
+: "$(< "$` + EnvDir + `/last")"
 source "$` + EnvDir + `/cells/` + name + `.sh"
 `
 }

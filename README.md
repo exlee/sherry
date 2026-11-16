@@ -43,7 +43,8 @@ htop
 
 Every run is a fresh bash process in the notebook directory. Before the
 body runs, sherry exports the widget values, sources the setup cells and
-restores the variables and functions that earlier cells set.
+restores the variables and functions that earlier cells set. `$_` holds
+the stdout of the previous cell, without trailing newlines.
 
 ## Reactivity
 
@@ -56,6 +57,7 @@ functions are the cell's outputs. They are passed to later cells.
 
 - A widget change reruns the cells that read the widget variable.
 - A run that changes an output reruns the later cells that read it.
+- A change in the stdout of a cell reruns the next cell when it reads `$_`.
 - PTY cells never rerun on their own. They are marked stale instead.
 
 ## Widgets

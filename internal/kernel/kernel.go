@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"axk.sh/sherry/internal/capture"
@@ -170,6 +171,9 @@ type cell struct {
 	view     CellView
 	delta    capture.Delta
 	hasDelta bool
+	// stdout is the stdout of the last finished run, which the next cell
+	// reads as $_.
+	stdout   string
 	logBytes int
 	run      *activeRun
 }
@@ -756,6 +760,8 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 			continue
 		}
 
+		spec.Last = other.stdout
+
 		if other.hasDelta {
 			spec.Restore = spec.Restore.Then(other.delta)
 		}
@@ -873,6 +879,48 @@ func (k *Kernel) finish(c *cell, run *activeRun, result runner.Result) {
 	if c.kind() != notebook.KindSetup && len(changed) > 0 {
 		k.propagate(index, changed, false)
 	}
+
+	if stdout := stdoutText(c.view.Log); c.kind() != notebook.KindSetup && stdout != c.stdout {
+		c.stdout = stdout
+
+		k.propagateLast(index)
+	}
+}
+
+// propagateLast reruns or marks stale the cell after index when it reads $_.
+func (k *Kernel) propagateLast(index int) {
+	next := index + 1
+	for next < len(k.cells) && k.cells[next].kind() == notebook.KindSetup {
+		next++
+	}
+
+	if next == len(k.cells) {
+		return
+	}
+
+	rerun, stale := Affected(k.nodes()[:next+1], next-1, []capture.Key{LastKey})
+
+	for _, i := range rerun {
+		k.schedule(k.cells[i])
+	}
+
+	for _, i := range stale {
+		if c := k.cells[i]; c.run == nil {
+			k.setStatus(c, StatusStale)
+		}
+	}
+}
+
+func stdoutText(log []LogEntry) string {
+	var b strings.Builder
+
+	for _, entry := range log {
+		if entry.Stream == runner.Stdout {
+			b.Write(entry.Data)
+		}
+	}
+
+	return b.String()
 }
 
 func writeAtomic(path, content string) error {
