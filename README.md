@@ -1,0 +1,104 @@
+# sherry
+
+Edit a bash script as a reactive notebook in the browser.
+
+```sh
+sherry edit file.sh
+```
+
+The file stays a plain bash script. Comment lines mark cells and widgets:
+
+```bash
+# %% setup:
+set -o pipefail
+
+# %% cell: fetch
+# @slider COUNT min=1 max=50 default=10
+# @text QUERY default="golang"
+RESULTS=$(curl -s "https://api.example.test?q=$QUERY&n=$COUNT")
+
+# %% cell: show
+echo "$RESULTS" | jq .
+sherry ui form target=https://duckduckgo.com/ q="$QUERY"
+
+# %% pty: shell
+htop
+```
+
+## Cells
+
+| Marker | Runs |
+| --- | --- |
+| `# %% cell: NAME` | in a fresh bash, output shown as text |
+| `# %% setup:` | before every cell |
+| `# %% pty: NAME` | in a terminal (xterm.js), interactive |
+
+`type=` overrides the prefix: `# %% cell: shell type=pty`.
+
+Every run is a fresh bash process in the notebook directory. Before the
+body runs, sherry exports the widget values, sources the setup cells and
+restores the variables and functions that earlier cells set.
+
+## Reactivity
+
+sherry parses each cell into a bash AST (mvdan.cc/sh). A cell's inputs are
+the variables it reads before it assigns them, and the commands it calls.
+
+After a run, sherry diffs `declare -p` and `declare -f` snapshots taken
+before and after the body. The changed variables, exported variables and
+functions are the cell's outputs. They are passed to later cells.
+
+- A widget change reruns the cells that read the widget variable.
+- A run that changes an output reruns the later cells that read it.
+- PTY cells never rerun on their own. They are marked stale instead.
+
+## Widgets
+
+```
+# @slider   NAME min=0 max=100 step=1 default=10 label="Text"
+# @number   NAME min= max= step= default=
+# @text     NAME default=
+# @textarea NAME default=
+# @select   NAME options=a,b,c default=b
+# @checkbox NAME default=false        # value is true or false
+```
+
+## UI from bash
+
+`sherry ui` in a cell shows an element in the cell output:
+
+```sh
+sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
+sherry ui link URL [LABEL]
+sherry ui html '<b>hi</b>'        # or HTML on standard input
+```
+
+The browser sends the form. `mode=tab` (the default) opens the result in a
+new tab. `mode=fetch` uses `fetch()` and shows the response inline, which
+needs CORS on the target. Use `+name=value` for a field whose name is a
+form attribute.
+
+## Themes
+
+`sherry themes` lists the themes. `--theme NAME` sets the default, and the
+page has a theme selector. Add or override a theme with a JSON file in
+`$(os.UserConfigDir)/sherry/themes/` (macOS:
+`~/Library/Application Support/sherry/themes/`). See
+`internal/theme/themes/dark.json` for the keys.
+
+## Development
+
+The frontend bundle in `internal/server/dist` is committed, so `go build`
+needs no Node.
+
+```sh
+rake web          # typecheck and bundle the frontend
+rake build        # build ./sherry
+rake test         # unit and property tests (rapid, fast-check)
+rake integration  # real bash, PTY and WebSocket tests
+rake fuzz         # every fuzz target, 10s each
+rake bench        # benchmarks, skipped on high load
+rake e2e          # headless Chrome over CDP, saves e2e/out/editor.png
+rake lint         # golangci-lint (all linters), nilaway, govulncheck
+rake check        # all of the above
+```

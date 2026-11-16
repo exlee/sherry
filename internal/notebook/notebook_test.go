@@ -1,0 +1,282 @@
+package notebook_test
+
+import (
+	"maps"
+	"strconv"
+	"strings"
+	"testing"
+
+	"pgregory.net/rapid"
+
+	"axk.sh/sherry/internal/notebook"
+)
+
+// lineGen draws notebook lines, biased toward markers and widget lines.
+func lineGen() *rapid.Generator[string] {
+	return rapid.OneOf(
+		rapid.StringMatching(`[^\n]{0,20}`),
+		rapid.StringMatching(`# ?%%( [a-z]{1,6}:)?( [a-z]{1,6})?( [a-z]=[a-z0-9]{0,3})?`),
+		rapid.StringMatching(`# @(slider|text|select) [A-Z]{1,4}( min=[0-9])?`),
+		rapid.Just(""),
+	)
+}
+
+func sourceGen() *rapid.Generator[string] {
+	return rapid.Custom(func(t *rapid.T) string {
+		lines := rapid.SliceOfN(lineGen(), 0, 12).Draw(t, "lines")
+		eol := rapid.SampledFrom([]string{"\n", "\r\n"}).Draw(t, "eol")
+		trailing := rapid.Bool().Draw(t, "trailing")
+
+		src := strings.Join(lines, eol)
+		if trailing && src != "" {
+			src += eol
+		}
+
+		return src
+	})
+}
+
+// TestParseFormatLossless checks Format(Parse(s)) == s.
+func TestParseFormatLossless(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		src := rapid.OneOf(sourceGen(), rapid.String()).Draw(t, "src")
+
+		if got := notebook.Format(notebook.Parse(src)); got != src {
+			t.Fatalf("round trip changed source:\n got %q\nwant %q", got, src)
+		}
+	})
+}
+
+// TestFormatParseCells checks that edited cells survive a save and reload:
+// cells whose bodies hold no marker lines come back unchanged, with a newline
+// added where a body did not end in one.
+func TestFormatParseCells(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		cells := rapid.SliceOfN(rapid.Custom(func(t *rapid.T) notebook.Cell {
+			lines := rapid.SliceOfN(rapid.StringMatching(`[^\n]{0,12}`).Filter(func(s string) bool { return !notebook.IsMarker(s) }), 0, 4).Draw(t, "lines")
+
+			return notebook.Cell{
+				Marker: rapid.StringMatching(`# %%( [a-z]{1,4})?\n`).Draw(t, "marker"),
+				Body:   strings.Join(lines, "\n"),
+			}
+		}), 1, 6).Draw(t, "cells")
+
+		got := notebook.Parse(notebook.Format(cells))
+		if len(got) != len(cells) {
+			t.Fatalf("got %d cells, want %d", len(got), len(cells))
+		}
+
+		for i, cell := range cells {
+			want := cell.Body
+			if i < len(cells)-1 && want != "" && !strings.HasSuffix(want, "\n") {
+				want += "\n"
+			}
+
+			if got[i].Marker != cell.Marker || got[i].Body != want {
+				t.Fatalf("cell %d: got %+v, want marker %q body %q", i, got[i], cell.Marker, want)
+			}
+		}
+	})
+}
+
+// TestCellsStartAtMarkers checks that every parsed cell after the first one
+// starts with a marker and no body line is a marker.
+func TestCellsStartAtMarkers(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		cells := notebook.Parse(sourceGen().Draw(t, "src"))
+
+		for i, cell := range cells {
+			if i > 0 && cell.Marker == "" {
+				t.Fatalf("cell %d has no marker", i)
+			}
+
+			for line := range strings.SplitSeq(cell.Body, "\n") {
+				if notebook.IsMarker(line) {
+					t.Fatalf("cell %d body holds marker %q", i, line)
+				}
+			}
+		}
+	})
+}
+
+func headerGen() *rapid.Generator[notebook.Header] {
+	return rapid.Custom(func(t *rapid.T) notebook.Header {
+		attrs := rapid.MapOfN(
+			rapid.StringMatching(`[a-z_][a-z0-9_]{0,6}`).Filter(func(s string) bool { return s != notebook.TypeAttr }),
+			rapid.StringMatching(`[^\x00]{0,10}`),
+			0, 4,
+		).Draw(t, "attrs")
+
+		return notebook.Header{
+			Kind:  rapid.SampledFrom(notebook.Kinds()).Draw(t, "kind"),
+			Name:  rapid.StringMatching(`([A-Za-z0-9_.-][A-Za-z0-9_. -]{0,10})?`).Draw(t, "name"),
+			Attrs: attrs,
+		}
+	})
+}
+
+// TestMarkerRoundTrip checks ParseMarker(FormatMarker(h)) == h.
+func TestMarkerRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		header := headerGen().Draw(t, "header")
+
+		line, err := notebook.FormatMarker(header)
+		if err != nil {
+			t.Skip("unquotable header")
+		}
+
+		if !notebook.IsMarker(strings.TrimSuffix(line, "\n")) {
+			t.Fatalf("formatted marker %q is not a marker", line)
+		}
+
+		got, err := notebook.ParseMarker(line)
+		if err != nil {
+			t.Fatalf("parse %q: %v", line, err)
+		}
+
+		if got.Kind != header.Kind || got.Name != header.Name || !maps.Equal(got.Attrs, header.Attrs) {
+			t.Fatalf("got %+v, want %+v (line %q)", got, header, line)
+		}
+	})
+}
+
+// TestTypeAttrOverridesKind checks the documented precedence of type=.
+func TestTypeAttrOverridesKind(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		prefix := rapid.SampledFrom(notebook.Kinds()).Draw(t, "prefix")
+		kind := rapid.SampledFrom(notebook.Kinds()).Draw(t, "kind")
+
+		got, err := notebook.ParseMarker(notebook.MarkerPrefix + " " + string(prefix) + ": x " + notebook.TypeAttr + "=" + string(kind))
+		if err != nil || got.Kind != kind {
+			t.Fatalf("got %v, %v; want kind %v", got.Kind, err, kind)
+		}
+	})
+}
+
+func widgetGen() *rapid.Generator[notebook.Widget] {
+	return rapid.Custom(func(t *rapid.T) notebook.Widget {
+		kind := rapid.SampledFrom([]notebook.WidgetType{notebook.WidgetSlider, notebook.WidgetNumber}).Draw(t, "type")
+		lo := rapid.IntRange(-1000, 1000).Draw(t, "min")
+		hi := lo + rapid.IntRange(0, 1000).Draw(t, "span")
+		step := rapid.SampledFrom([]string{"1", "0.5", "3", "0.1", "7"}).Draw(t, "step")
+
+		return notebook.Widget{Type: kind, Name: "X", Attrs: map[string]string{
+			notebook.AttrMin:  strconv.Itoa(lo),
+			notebook.AttrMax:  strconv.Itoa(hi),
+			notebook.AttrStep: step,
+		}}
+	})
+}
+
+// TestNormalizeNumberProperties checks that normalized numbers are idempotent
+// and stay inside the widget bounds.
+func TestNormalizeNumberProperties(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		widget := widgetGen().Draw(t, "widget")
+		input := rapid.Float64Range(-1e6, 1e6).Draw(t, "input")
+
+		once, err := widget.Normalize(strconv.FormatFloat(input, 'f', -1, 64))
+		if err != nil {
+			t.Fatalf("normalize: %v", err)
+		}
+
+		twice, err := widget.Normalize(once)
+		if err != nil || twice != once {
+			t.Fatalf("not idempotent: %q -> %q (%v)", once, twice, err)
+		}
+
+		value, _ := strconv.ParseFloat(once, 64)
+		lo, _ := strconv.ParseFloat(widget.Attrs[notebook.AttrMin], 64)
+		hi, _ := strconv.ParseFloat(widget.Attrs[notebook.AttrMax], 64)
+
+		if value < lo || value > hi {
+			t.Fatalf("%v outside [%v, %v]", value, lo, hi)
+		}
+	})
+}
+
+// TestDefaultIsNormalized checks that every widget default is a valid value.
+func TestDefaultIsNormalized(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		widget := widgetGen().Draw(t, "widget")
+
+		got, err := widget.Normalize(widget.Default())
+		if err != nil || got != widget.Default() {
+			t.Fatalf("default %q normalizes to %q (%v)", widget.Default(), got, err)
+		}
+	})
+}
+
+// TestParseWidgetLines checks that a generated widget line parses back into
+// its name, type and attributes, at the right line.
+func TestParseWidgetLines(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		name := rapid.StringMatching(`[A-Z_][A-Z0-9_]{0,6}`).Draw(t, "name")
+		kind := rapid.SampledFrom([]notebook.WidgetType{notebook.WidgetText, notebook.WidgetTextarea, notebook.WidgetCheckbox}).Draw(t, "type")
+		label := rapid.StringMatching(`[a-z ]{0,10}`).Draw(t, "label")
+		before := rapid.IntRange(0, 4).Draw(t, "before")
+
+		body := strings.Repeat("echo hi\n", before) + "# @" + string(kind) + " " + name + " " + notebook.AttrLabel + "='" + label + "'\n"
+
+		widgets, errs := notebook.ParseWidgets(body)
+		if len(errs) > 0 || len(widgets) != 1 {
+			t.Fatalf("widgets %+v errors %+v", widgets, errs)
+		}
+
+		got := widgets[0]
+		if got.Name != name || got.Type != kind || got.Attrs[notebook.AttrLabel] != label || got.Line != before {
+			t.Fatalf("got %+v", got)
+		}
+	})
+}
+
+func FuzzParse(f *testing.F) {
+	f.Add("#!/bin/bash\n# %% cell: a\necho $X\n# %%\n")
+	f.Add("# %% pty: shell\nhtop")
+
+	f.Fuzz(func(t *testing.T, src string) {
+		cells := notebook.Parse(src)
+		if got := notebook.Format(cells); got != src {
+			t.Fatalf("lossy: %q -> %q", src, got)
+		}
+
+		for _, cell := range cells {
+			_, _ = notebook.ParseMarker(cell.Marker)
+			_, _ = notebook.ParseWidgets(cell.Body)
+		}
+	})
+}
+
+func BenchmarkParse(b *testing.B) {
+	var src strings.Builder
+	for i := range 200 {
+		src.WriteString("# %% cell: c" + strconv.Itoa(i) + "\n# @slider N min=0 max=10\necho \"$N\"\n")
+	}
+
+	text := src.String()
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		for _, cell := range notebook.Parse(text) {
+			_, _ = notebook.ParseMarker(cell.Marker)
+			_, _ = notebook.ParseWidgets(cell.Body)
+		}
+	}
+}

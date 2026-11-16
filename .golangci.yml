@@ -1,0 +1,60 @@
+version: "2"
+
+run:
+  build-tags:
+    - integration
+
+linters:
+  default: all
+  disable:
+    # Superseded by wsl_v5, which is enabled.
+    - wsl
+    # Superseded by gomodguard_v2, which is enabled.
+    - gomodguard
+    # Demands every field in every struct literal. Events and specs here
+    # have optional fields by design.
+    - exhaustruct
+    - exhaustruct_v5
+    # Forbids `if err := f(); err != nil`, the idiomatic scoped error check.
+    - noinlineerr
+  settings:
+    cyclop:
+      max-complexity: 15
+    funlen:
+      lines: 80
+      statements: 50
+    exhaustive:
+      default-signifies-exhaustive: true
+    depguard:
+      rules:
+        main:
+          list-mode: strict
+          allow:
+            - $gostd
+            - axk.sh/sherry
+            - github.com/coder/websocket
+            - github.com/creack/pty
+            - mvdan.cc/sh/v3
+            - pgregory.net/rapid
+    varnamelen:
+      ignore-names: [k, c, t, w, r, b, i, n, ok, id, at, to, fn, rt, tb, lo, hi]
+  exclusions:
+    rules:
+      # Test tables are package-level data; test helpers launch go build.
+      - path: _test\.go
+        linters: [gochecknoglobals, lll, varnamelen, funlen, cyclop, noctx]
+      - path: _test\.go
+        linters: [gosec]
+        text: G204
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(axk.sh/sherry)

@@ -1,0 +1,391 @@
+// Package runner runs one cell in a fresh bash process.
+//
+// The driver script exports the widget values, sources the setup cell,
+// restores the outputs of the earlier cells, snapshots the state, sources
+// the cell body and snapshots the state again on exit. The difference of the
+// two snapshots is the output of the cell.
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+
+	"axk.sh/sherry/internal/capture"
+	"axk.sh/sherry/internal/words"
+)
+
+// Stream names an output stream.
+type Stream string
+
+// Streams.
+const (
+	Stdout Stream = "stdout"
+	Stderr Stream = "stderr"
+	// Terminal is the merged output of a PTY cell.
+	Terminal Stream = "pty"
+)
+
+// Environment variables that the driver script sets.
+const (
+	EnvBin  = "SHERRY_BIN"
+	EnvDir  = "SHERRY_DIR"
+	EnvCell = "SHERRY_CELL"
+	EnvFile = "SHERRY_FILE"
+)
+
+// StopGrace is how long a cancelled cell gets between SIGTERM and SIGKILL.
+const StopGrace = 2 * time.Second
+
+// Size is a terminal size.
+type Size struct {
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+// PTY size before the browser reports one.
+const (
+	DefaultCols = 100
+	DefaultRows = 30
+)
+
+// File modes of the run directory.
+const (
+	dirMode  = 0o700
+	fileMode = 0o600
+)
+
+// readBuffer is the size of one PTY read.
+const readBuffer = 32 * 1024
+
+// Spec describes one run.
+type Spec struct {
+	Bash string
+	// Dir is the working directory, normally the directory of the notebook.
+	Dir string
+	// File is the notebook path, exported as SHERRY_FILE.
+	File string
+	// Bin is the sherry executable that the `sherry` function calls.
+	Bin string
+	// Env is the base environment.
+	Env []string
+	// Widgets are exported before the setup cell runs.
+	Widgets map[string]string
+	// Setup is the body of the setup cell. It runs before every cell.
+	Setup string
+	// Restore carries the outputs of the earlier cells.
+	Restore capture.Delta
+	// Name labels the cell in bash error messages.
+	Name string
+	Body string
+	PTY  bool
+	Size Size
+}
+
+// Result is the outcome of a run.
+type Result struct {
+	Exit int
+	// Delta is the change that the cell body made to the shell state.
+	Delta capture.Delta
+	// CaptureErr is set when the state could not be read back, for example
+	// after `exec` replaced the shell.
+	CaptureErr error
+}
+
+// Output receives the output of a run. Calls can come from several
+// goroutines; the receiver serializes them.
+type Output func(stream Stream, data []byte)
+
+// Proc is a running cell.
+type Proc struct {
+	cmd   *exec.Cmd
+	dir   string
+	ptmx  *os.File
+	reads sync.WaitGroup
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+
+// Start launches the cell described by spec.
+func Start(ctx context.Context, spec Spec, out Output) (*Proc, error) {
+	dir, err := os.MkdirTemp("", "sherry-run-")
+	if err != nil {
+		return nil, fmt.Errorf("run dir: %w", err)
+	}
+
+	name := unsafeName.ReplaceAllString(spec.Name, "_")
+	if name == "" {
+		name = "cell"
+	}
+
+	files, err := writeFiles(dir, name, spec)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+
+		return nil, err
+	}
+
+	bash := spec.Bash
+	if bash == "" {
+		bash = "bash"
+	}
+
+	//nolint:gosec // Running the user's notebook cell is the purpose of the tool.
+	cmd := exec.CommandContext(ctx, bash, "--noprofile", "--norc", files.driver)
+	cmd.Dir = spec.Dir
+	cmd.Env = append(slices.Clone(spec.Env),
+		EnvBin+"="+spec.Bin, EnvDir+"="+dir, EnvCell+"="+spec.Name, EnvFile+"="+spec.File)
+	cmd.WaitDelay = StopGrace
+	cmd.Cancel = func() error {
+		return signalGroup(cmd, syscall.SIGTERM)
+	}
+
+	proc := &Proc{cmd: cmd, dir: dir}
+
+	if spec.PTY {
+		err = proc.startPTY(spec.Size, out)
+	} else {
+		err = proc.startPipes(out)
+	}
+
+	if err != nil {
+		_ = os.RemoveAll(dir)
+
+		return nil, err
+	}
+
+	return proc, nil
+}
+
+type runFiles struct {
+	driver string
+}
+
+func writeFiles(dir, name string, spec Spec) (runFiles, error) {
+	prelude, err := widgetScript(spec.Widgets)
+	if err != nil {
+		return runFiles{}, err
+	}
+
+	bodyDir := filepath.Join(dir, "cells")
+	if err := os.Mkdir(bodyDir, dirMode); err != nil {
+		return runFiles{}, fmt.Errorf("run dir: %w", err)
+	}
+
+	paths := map[string]string{
+		filepath.Join(dir, "widgets.sh"):   prelude,
+		filepath.Join(dir, "restore.sh"):   spec.Restore.Script(),
+		filepath.Join(bodyDir, "setup.sh"): spec.Setup,
+		filepath.Join(bodyDir, name+".sh"): spec.Body,
+		filepath.Join(dir, "driver.sh"):    driverScript(name),
+	}
+
+	for path, content := range paths {
+		if err := os.WriteFile(path, []byte(content), fileMode); err != nil {
+			return runFiles{}, fmt.Errorf("write %s: %w", filepath.Base(path), err)
+		}
+	}
+
+	return runFiles{driver: filepath.Join(dir, "driver.sh")}, nil
+}
+
+func widgetScript(values map[string]string) (string, error) {
+	var b strings.Builder
+
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if !words.IsIdent(name) {
+			continue
+		}
+
+		quoted, err := words.Quote(values[name])
+		if err != nil {
+			return "", fmt.Errorf("widget %s: %w", name, err)
+		}
+
+		fmt.Fprintf(&b, "export %s=%s\n", name, quoted)
+	}
+
+	return b.String(), nil
+}
+
+// driverScript is the script that bash runs. The cell body is sourced so
+// that `return` ends the cell and errors name the cell file.
+func driverScript(name string) string {
+	return capture.SnapshotFunc() + `
+sherry() { "$` + EnvBin + `" "$@"; }
+export -f sherry
+source "$` + EnvDir + `/widgets.sh"
+source "$` + EnvDir + `/cells/setup.sh"
+source "$` + EnvDir + `/restore.sh"
+__sherry_snap "$` + EnvDir + `/before"
+trap '__sherry_rc=$?; __sherry_snap "$` + EnvDir + `/after"; exit $__sherry_rc' EXIT
+source "$` + EnvDir + `/cells/` + name + `.sh"
+`
+}
+
+// Write sends input to a PTY cell. Pipe cells have no input.
+func (p *Proc) Write(data []byte) error {
+	if p.ptmx == nil {
+		return nil
+	}
+
+	if _, err := p.ptmx.Write(data); err != nil {
+		return fmt.Errorf("pty write: %w", err)
+	}
+
+	return nil
+}
+
+// Resize changes the terminal size of a PTY cell.
+func (p *Proc) Resize(size Size) error {
+	if p.ptmx == nil || size.Cols == 0 || size.Rows == 0 {
+		return nil
+	}
+
+	if err := pty.Setsize(p.ptmx, &pty.Winsize{Cols: size.Cols, Rows: size.Rows}); err != nil {
+		return fmt.Errorf("pty resize: %w", err)
+	}
+
+	return nil
+}
+
+// Wait waits for the cell to exit and reads its outputs.
+func (p *Proc) Wait() Result {
+	defer func() { _ = os.RemoveAll(p.dir) }()
+
+	err := p.cmd.Wait()
+
+	// Children that outlive the shell would keep the PTY open.
+	_ = signalGroup(p.cmd, syscall.SIGKILL)
+
+	if p.ptmx != nil {
+		p.reads.Wait()
+		_ = p.ptmx.Close()
+	}
+
+	result := Result{Exit: exitCode(err)}
+
+	before, beforeErr := readSnapshot(filepath.Join(p.dir, "before"))
+	after, afterErr := readSnapshot(filepath.Join(p.dir, "after"))
+
+	if err := errors.Join(beforeErr, afterErr); err != nil {
+		result.CaptureErr = err
+		result.Delta = capture.Delta{Set: map[capture.Key]string{}}
+
+		return result
+	}
+
+	result.Delta = capture.Diff(before, after)
+
+	return result
+}
+
+func (p *Proc) startPipes(out Output) error {
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	p.cmd.Stdin = nil
+	p.cmd.Stdout = writer{stream: Stdout, out: out}
+	p.cmd.Stderr = writer{stream: Stderr, out: out}
+
+	if err := p.cmd.Start(); err != nil {
+		return fmt.Errorf("start bash: %w", err)
+	}
+
+	return nil
+}
+
+func (p *Proc) startPTY(size Size, out Output) error {
+	if size.Cols == 0 || size.Rows == 0 {
+		size = Size{Cols: DefaultCols, Rows: DefaultRows}
+	}
+
+	p.cmd.Env = append(p.cmd.Env, "TERM=xterm-256color")
+
+	winsize := &pty.Winsize{Cols: size.Cols, Rows: size.Rows}
+
+	ptmx, err := pty.StartWithAttrs(p.cmd, winsize, &syscall.SysProcAttr{Setsid: true, Setctty: true})
+	if err != nil {
+		return fmt.Errorf("start pty: %w", err)
+	}
+
+	p.ptmx = ptmx
+	p.reads.Go(func() {
+		buf := make([]byte, readBuffer)
+
+		for {
+			n, err := ptmx.Read(buf)
+			if n > 0 {
+				out(Terminal, slices.Clone(buf[:n]))
+			}
+
+			if err != nil {
+				return
+			}
+		}
+	})
+
+	return nil
+}
+
+func readSnapshot(path string) (capture.Snapshot, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // The path is a file in the run directory that sherry made.
+	if err != nil {
+		return nil, fmt.Errorf("read state: %w", err)
+	}
+
+	snap, err := capture.ParseSnapshot(data)
+	if err != nil {
+		return nil, fmt.Errorf("read state: %w", err)
+	}
+
+	return snap, nil
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exitErr.ExitCode()
+	}
+
+	return -1
+}
+
+func signalGroup(cmd *exec.Cmd, sig syscall.Signal) error {
+	if cmd.Process == nil {
+		return nil
+	}
+
+	if err := syscall.Kill(-cmd.Process.Pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("signal cell: %w", err)
+	}
+
+	return nil
+}
+
+type writer struct {
+	stream Stream
+	out    Output
+}
+
+func (w writer) Write(p []byte) (int, error) {
+	w.out(w.stream, slices.Clone(p))
+
+	return len(p), nil
+}
+
+var _ io.Writer = writer{}

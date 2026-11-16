@@ -1,0 +1,175 @@
+// Output views: styled text for plain cells, xterm.js for PTY cells.
+
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { COLORS, Parser, type Style } from "./ansi.ts";
+import { renderElement } from "./elements.ts";
+import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
+
+// MAX_LINES bounds the rendered lines of one cell output.
+const MAX_LINES = 5000;
+
+function colorValue(color: string): string {
+  return COLORS.includes(color) ? `var(--term-${color})` : color;
+}
+
+function styleSpan(text: string, style: Style, stderr: boolean): HTMLElement {
+  const span = document.createElement("span");
+  span.textContent = text;
+  if (stderr) span.className = "stderr";
+  if (style.fg) span.style.color = colorValue(style.fg);
+  if (style.bg) span.style.backgroundColor = colorValue(style.bg);
+  if (style.bold) span.style.fontWeight = "bold";
+  if (style.dim) span.style.opacity = "0.7";
+  if (style.italic) span.style.fontStyle = "italic";
+  if (style.underline) span.style.textDecoration = "underline";
+  return span;
+}
+
+export class TextOutput {
+  readonly root = document.createElement("div");
+  private parsers = new Map<Stream, Parser>();
+  private decoders = new Map<Stream, TextDecoder>();
+  private line: HTMLElement | null = null;
+  private lines = 0;
+
+  constructor() {
+    this.root.className = "output text-output";
+  }
+
+  clear(): void {
+    this.root.replaceChildren();
+    this.parsers.clear();
+    this.decoders.clear();
+    this.line = null;
+    this.lines = 0;
+  }
+
+  write(stream: Stream, bytes: Uint8Array): void {
+    let decoder = this.decoders.get(stream);
+    if (!decoder) this.decoders.set(stream, (decoder = new TextDecoder("utf-8")));
+    let parser = this.parsers.get(stream);
+    if (!parser) this.parsers.set(stream, (parser = new Parser()));
+    const stderr = stream === "stderr";
+    for (const segment of parser.feed(decoder.decode(bytes, { stream: true }))) {
+      if (segment.kind === "newline") {
+        this.currentLine();
+        this.line = null;
+      } else if (segment.kind === "return") {
+        this.currentLine().replaceChildren();
+      } else {
+        this.currentLine().append(styleSpan(segment.text, segment.style, stderr));
+      }
+    }
+  }
+
+  element(element: UIElement): void {
+    this.line = null;
+    const box = document.createElement("div");
+    box.className = "ui-element";
+    box.append(renderElement(element));
+    this.root.append(box);
+  }
+
+  note(text: string, cls: string): void {
+    this.line = null;
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = text;
+    this.root.append(div);
+  }
+
+  private currentLine(): HTMLElement {
+    if (this.line) return this.line;
+    const line = document.createElement("div");
+    line.className = "line";
+    this.root.append(line);
+    this.line = line;
+    if (++this.lines > MAX_LINES) {
+      this.root.querySelector(".line")?.remove();
+      this.lines--;
+    }
+    return line;
+  }
+}
+
+// The OSC number of `sherry ui`; see internal/uiproto.
+const SHERRY_OSC = 7777;
+
+export class TerminalOutput {
+  readonly root = document.createElement("div");
+  private readonly term: Terminal;
+  private readonly fit = new FitAddon();
+  private readonly elements = document.createElement("div");
+  private readonly observer: ResizeObserver;
+
+  constructor(theme: Theme | undefined, onInput: (data: Uint8Array) => void, onResize: (size: Size) => void) {
+    this.root.className = "output terminal-output";
+    const host = document.createElement("div");
+    host.className = "terminal-host";
+    this.elements.className = "terminal-elements";
+    this.root.append(host, this.elements);
+
+    this.term = new Terminal({
+      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace",
+      fontSize: 13,
+      cursorBlink: true,
+      convertEol: false,
+      scrollback: 5000,
+      theme: theme?.terminal,
+    });
+    this.term.loadAddon(this.fit);
+    this.term.open(host);
+
+    const encoder = new TextEncoder();
+    this.term.onData((data) => onInput(encoder.encode(data)));
+    this.term.onBinary((data) => onInput(Uint8Array.from(data, (c) => c.charCodeAt(0))));
+    this.term.onResize(({ cols, rows }) => onResize({ cols, rows }));
+    this.term.parser.registerOscHandler(SHERRY_OSC, (payload) => {
+      try {
+        const element = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)))) as UIElement;
+        const box = document.createElement("div");
+        box.className = "ui-element";
+        box.append(renderElement(element));
+        this.elements.append(box);
+      } catch {
+        // A broken element is dropped, like any unknown OSC sequence.
+      }
+      return true;
+    });
+
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(host);
+  }
+
+  size(): Size {
+    this.resize();
+    return { cols: this.term.cols, rows: this.term.rows };
+  }
+
+  write(bytes: Uint8Array): void {
+    this.term.write(bytes);
+  }
+
+  clear(): void {
+    this.term.reset();
+    this.elements.replaceChildren();
+  }
+
+  focus(): void {
+    this.term.focus();
+  }
+
+  setTheme(theme: Theme): void {
+    this.term.options.theme = theme.terminal;
+  }
+
+  dispose(): void {
+    this.observer.disconnect();
+    this.term.dispose();
+  }
+
+  private resize(): void {
+    if (this.root.isConnected && this.root.offsetParent !== null) this.fit.fit();
+  }
+}

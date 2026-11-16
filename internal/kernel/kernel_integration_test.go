@@ -1,0 +1,175 @@
+//go:build integration
+
+package kernel_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"axk.sh/sherry/internal/kernel"
+	"axk.sh/sherry/internal/runner"
+)
+
+const reactiveNotebook = `#!/usr/bin/env bash
+# %% setup:
+greet() { echo "hi $1"; }
+# %% cell: source
+# @slider N min=0 max=10 default=1
+DOUBLE=$(( N * 2 ))
+# %% cell: consumer
+greet "$DOUBLE"
+# %% cell: independent
+echo alone
+`
+
+type recorder struct {
+	events chan kernel.Event
+}
+
+func (r recorder) emit(event kernel.Event) {
+	r.events <- event
+}
+
+// waitIdle reads events until every cell in want finished, and counts the
+// runs per cell.
+func (r recorder) waitIdle(t *testing.T, want ...string) map[string]int {
+	t.Helper()
+
+	runs := map[string]int{}
+	pending := map[string]bool{}
+
+	for _, id := range want {
+		pending[id] = true
+	}
+
+	for len(pending) > 0 {
+		select {
+		case event := <-r.events:
+			if event.Type != kernel.EventStatus {
+				continue
+			}
+
+			switch event.Status {
+			case kernel.StatusRunning:
+				runs[event.Cell]++
+			case kernel.StatusDone, kernel.StatusFailed:
+				delete(pending, event.Cell)
+			default:
+			}
+		case <-t.Context().Done():
+			t.Fatalf("cells %v never finished", pending)
+		}
+	}
+
+	return runs
+}
+
+func open(t *testing.T) (*kernel.Kernel, recorder) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "nb.sh")
+	if err := os.WriteFile(path, []byte(reactiveNotebook), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := recorder{events: make(chan kernel.Event, 1024)}
+	k := kernel.New(kernel.Config{Path: path, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, reactiveNotebook)
+	t.Cleanup(k.Close)
+
+	return k, rec
+}
+
+func ids(snap kernel.Snapshot) map[string]string {
+	out := map[string]string{}
+	for _, cell := range snap.Cells {
+		out[cell.Header.Name] = cell.ID
+	}
+
+	return out
+}
+
+func logText(snap kernel.Snapshot, id string) string {
+	var b strings.Builder
+
+	for _, cell := range snap.Cells {
+		if cell.ID != id {
+			continue
+		}
+
+		for _, entry := range cell.Log {
+			b.Write(entry.Data)
+		}
+	}
+
+	return b.String()
+}
+
+// TestWidgetChangeCascades checks the reactive chain: the widget reruns its
+// reader, the changed output reruns the consumer, the independent cell stays.
+func TestWidgetChangeCascades(t *testing.T) {
+	t.Parallel()
+
+	k, rec := open(t)
+	cell := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cell["source"], cell["consumer"], cell["independent"])
+
+	if got := logText(k.Snapshot(), cell["consumer"]); !strings.Contains(got, "hi 2") {
+		t.Fatalf("consumer printed %q", got)
+	}
+
+	if err := k.SetWidget("N", "4"); err != nil {
+		t.Fatal(err)
+	}
+
+	runs := rec.waitIdle(t, cell["source"], cell["consumer"])
+
+	if runs[cell["independent"]] != 0 || runs[cell["source"]] != 1 || runs[cell["consumer"]] != 1 {
+		t.Fatalf("runs %v", runs)
+	}
+
+	if got := logText(k.Snapshot(), cell["consumer"]); !strings.Contains(got, "hi 8") {
+		t.Fatalf("consumer printed %q after change", got)
+	}
+}
+
+// TestSaveKeepsOutputs checks that saving edited cells writes the file and
+// keeps the outputs of cells with known IDs.
+func TestSaveKeepsOutputs(t *testing.T) {
+	t.Parallel()
+
+	k, rec := open(t)
+	snap := k.Snapshot()
+	cell := ids(snap)
+
+	if err := k.Run(cell["source"], runner.Size{}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.waitIdle(t, cell["source"])
+
+	inputs := make([]kernel.CellInput, 0, len(snap.Cells))
+	for _, view := range snap.Cells {
+		inputs = append(inputs, kernel.CellInput{ID: view.ID, Marker: view.Marker, Body: view.Body})
+	}
+
+	inputs = append(inputs, kernel.CellInput{Marker: "# %% cell: extra\n", Body: "echo extra\n"})
+
+	if err := k.Save(inputs); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := os.ReadFile(k.Snapshot().File)
+	if err != nil || !strings.HasPrefix(string(saved), reactiveNotebook) || !strings.Contains(string(saved), "echo extra") {
+		t.Fatalf("saved %q (%v)", saved, err)
+	}
+
+	for _, view := range k.Snapshot().Cells {
+		if view.ID == cell["source"] && len(view.Outputs) == 0 {
+			t.Fatalf("source lost outputs after save")
+		}
+	}
+}

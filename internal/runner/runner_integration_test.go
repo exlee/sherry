@@ -1,0 +1,222 @@
+//go:build integration
+
+package runner_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"pgregory.net/rapid"
+
+	"axk.sh/sherry/internal/capture"
+	"axk.sh/sherry/internal/runner"
+	"axk.sh/sherry/internal/words"
+)
+
+type sink struct {
+	mu   sync.Mutex
+	data map[runner.Stream]*bytes.Buffer
+}
+
+func newSink() *sink { return &sink{data: map[runner.Stream]*bytes.Buffer{}} }
+
+func (s *sink) out(stream runner.Stream, p []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.data[stream] == nil {
+		s.data[stream] = &bytes.Buffer{}
+	}
+
+	_, _ = s.data[stream].Write(p)
+}
+
+func (s *sink) text(stream runner.Stream) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.data[stream] == nil {
+		return ""
+	}
+
+	return s.data[stream].String()
+}
+
+func run(tb testing.TB, spec runner.Spec) (runner.Result, *sink) {
+	tb.Helper()
+
+	if spec.Dir == "" {
+		spec.Dir = os.TempDir()
+	}
+
+	spec.Env = append(spec.Env, "PATH="+os.Getenv("PATH"))
+	output := newSink()
+
+	proc, err := runner.Start(tb.Context(), spec, output.out)
+	if err != nil {
+		tb.Fatalf("start: %v", err)
+	}
+
+	return proc.Wait(), output
+}
+
+func nameGen() *rapid.Generator[string] {
+	return rapid.StringMatching(`v_[a-z][a-z0-9_]{0,6}`)
+}
+
+// TestOutputsFlowToNextCell checks that a value assigned in one cell reaches
+// the next cell through the delta, for any value bash can hold.
+func TestOutputsFlowToNextCell(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		name := nameGen().Draw(rt, "name")
+		value := rapid.StringMatching(`[^\x00]{0,20}`).Draw(rt, "value")
+		exported := rapid.Bool().Draw(rt, "exported")
+
+		quoted, err := words.Quote(value)
+		if err != nil {
+			rt.Skip("unquotable")
+		}
+
+		body := name + "=" + quoted
+		if exported {
+			body = "export " + body
+		}
+
+		first, _ := run(t, runner.Spec{Name: "first", Body: body})
+		if first.CaptureErr != nil {
+			rt.Fatalf("capture: %v", first.CaptureErr)
+		}
+
+		decl, ok := first.Delta.Set[capture.Key{Kind: capture.Var, Name: name}]
+		if !ok || capture.Exported(decl) != exported {
+			rt.Fatalf("delta %v misses %s (exported=%v)", first.Delta.Set, name, exported)
+		}
+
+		second, output := run(t, runner.Spec{Name: "second", Restore: first.Delta, Body: `printf '%s' "$` + name + `"`})
+		if second.Exit != 0 || output.text(runner.Stdout) != value {
+			rt.Fatalf("second cell printed %q (exit %d, stderr %q), want %q", output.text(runner.Stdout), second.Exit, output.text(runner.Stderr), value)
+		}
+	})
+}
+
+// TestUnchangedRestoreIsNotOutput checks that restored state which the cell
+// leaves alone does not count as output of the cell.
+func TestUnchangedRestoreIsNotOutput(t *testing.T) {
+	t.Parallel()
+
+	first, _ := run(t, runner.Spec{Name: "a", Body: "a=1; f() { echo f; }"})
+	second, output := run(t, runner.Spec{Name: "b", Restore: first.Delta, Body: "f; b=2"})
+
+	if strings.TrimSpace(output.text(runner.Stdout)) != "f" {
+		t.Fatalf("restored function did not run: %q %q", output.text(runner.Stdout), output.text(runner.Stderr))
+	}
+
+	keys := second.Delta.Keys()
+	if len(keys) != 1 || keys[0] != (capture.Key{Kind: capture.Var, Name: "b"}) {
+		t.Fatalf("second delta keys %v", keys)
+	}
+}
+
+// TestExitCode checks that the exit status of the body is the result.
+func TestExitCode(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		code := rapid.IntRange(0, 125).Draw(rt, "code")
+
+		result, _ := run(t, runner.Spec{Name: "exit", Body: "x=1\nexit " + strconv.Itoa(code)})
+		if result.Exit != code {
+			rt.Fatalf("exit %d, want %d", result.Exit, code)
+		}
+
+		if _, ok := result.Delta.Set[capture.Key{Kind: capture.Var, Name: "x"}]; !ok {
+			rt.Fatalf("outputs lost on exit: %v", result.Delta.Set)
+		}
+	})
+}
+
+// TestWidgetsAndSetup checks that widget values reach the setup cell and the
+// body, and that setup state is not output.
+func TestWidgetsAndSetup(t *testing.T) {
+	t.Parallel()
+
+	result, output := run(t, runner.Spec{
+		Name:    "w",
+		Widgets: map[string]string{"COUNT": "7"},
+		Setup:   "double=$(( COUNT * 2 ))",
+		Body:    `echo "$COUNT $double"`,
+	})
+
+	if got := strings.TrimSpace(output.text(runner.Stdout)); got != "7 14" {
+		t.Fatalf("stdout %q stderr %q", got, output.text(runner.Stderr))
+	}
+
+	if keys := result.Delta.Keys(); len(keys) != 0 {
+		t.Fatalf("setup leaked into outputs: %v", keys)
+	}
+}
+
+// TestSherryFunction checks that `sherry` inside a cell calls the binary.
+func TestSherryFunction(t *testing.T) {
+	t.Parallel()
+
+	_, output := run(t, runner.Spec{Name: "s", Bin: "/bin/echo", Body: "sherry ui link x"})
+	if got := strings.TrimSpace(output.text(runner.Stdout)); got != "ui link x" {
+		t.Fatalf("stdout %q stderr %q", got, output.text(runner.Stderr))
+	}
+}
+
+// TestCancelStopsCell checks that cancelling the context ends a long cell
+// and its children.
+func TestCancelStopsCell(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	output := newSink()
+
+	proc, err := runner.Start(ctx, runner.Spec{Dir: os.TempDir(), Name: "sleep", Body: "echo started; sleep 30 & wait"}, output.out)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	cancel()
+
+	if result := proc.Wait(); result.Exit == 0 {
+		t.Fatalf("cancelled cell exited 0")
+	}
+}
+
+// TestPTY checks that a PTY cell has a terminal and takes input.
+func TestPTY(t *testing.T) {
+	t.Parallel()
+
+	output := newSink()
+
+	proc, err := runner.Start(t.Context(), runner.Spec{Dir: os.TempDir(), Name: "pty", PTY: true, Body: "[ -t 0 ] && echo tty-ok; read -r line; echo \"got:$line\""}, output.out)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	if err := proc.Write([]byte("hello\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	result := proc.Wait()
+	text := output.text(runner.Terminal)
+
+	if result.Exit != 0 || !strings.Contains(text, "tty-ok") || !strings.Contains(text, "got:hello") {
+		t.Fatalf("exit %d output %q", result.Exit, text)
+	}
+
+	if _, ok := result.Delta.Set[capture.Key{Kind: capture.Var, Name: "line"}]; !ok {
+		t.Fatalf("pty outputs %v", result.Delta.Set)
+	}
+}

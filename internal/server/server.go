@@ -1,0 +1,370 @@
+// Package server serves the notebook editor to the browser.
+//
+// The page and its assets are embedded. One WebSocket per tab carries kernel
+// events to the browser and editor actions back. Access needs the random
+// token from the URL that `sherry edit` prints; the token is kept in a cookie.
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"axk.sh/sherry/internal/kernel"
+	"axk.sh/sherry/internal/runner"
+	"axk.sh/sherry/internal/theme"
+)
+
+//go:embed dist
+var dist embed.FS
+
+// tokenBytes is the size of a random access token.
+const tokenBytes = 16
+
+// CookieName is the cookie that holds the access token.
+const CookieName = "sherry_token"
+
+// TokenParam is the query parameter that carries the token on first visit.
+const TokenParam = "token"
+
+// ClientBuffer is the number of messages queued per browser tab. A tab that
+// falls further behind is disconnected; it reconnects and gets a snapshot.
+const ClientBuffer = 4096
+
+// WriteTimeout bounds one WebSocket write.
+const WriteTimeout = 10 * time.Second
+
+// MaxMessage is the largest message a browser may send.
+const MaxMessage = 16 << 20
+
+// Message types sent by the browser.
+const (
+	MsgSave   = "save"
+	MsgRun    = "run"
+	MsgRunAll = "runAll"
+	MsgStop   = "stop"
+	MsgWidget = "widget"
+	MsgInput  = "input"
+	MsgResize = "resize"
+)
+
+// MsgHello is the first message to a new tab.
+const MsgHello = "hello"
+
+// ErrUnknownMessage is returned for a message type the server does not know.
+var ErrUnknownMessage = errors.New("unknown message type")
+
+// ClientMessage is one action from the browser.
+type ClientMessage struct {
+	Type  string             `json:"type"`
+	Cell  string             `json:"cell,omitempty"`
+	Cells []kernel.CellInput `json:"cells,omitempty"`
+	Name  string             `json:"name,omitempty"`
+	Value string             `json:"value,omitempty"`
+	Data  []byte             `json:"data,omitempty"`
+	Size  runner.Size        `json:"size"`
+}
+
+// Hello is the first message to a new tab.
+type Hello struct {
+	Type     string          `json:"type"`
+	Notebook kernel.Snapshot `json:"notebook"`
+	Themes   []theme.Theme   `json:"themes"`
+	Theme    string          `json:"theme"`
+}
+
+// Kernel is the part of the kernel that the server uses.
+type Kernel interface {
+	SnapshotAnd(fn func()) kernel.Snapshot
+	Save(cells []kernel.CellInput) error
+	Run(id string, size runner.Size) error
+	RunAll()
+	Stop(id string) error
+	SetWidget(name, value string) error
+	Input(id string, data []byte) error
+	Resize(id string, size runner.Size) error
+}
+
+// Hub fans kernel events out to every connected tab.
+type Hub struct {
+	mu      sync.Mutex
+	clients map[*client]bool
+}
+
+type client struct {
+	send chan []byte
+	gone chan struct{}
+	once sync.Once
+}
+
+func (c *client) drop() { c.once.Do(func() { close(c.gone) }) }
+
+// NewHub returns an empty hub.
+func NewHub() *Hub { return &Hub{clients: map[*client]bool{}} }
+
+// Emit sends an event to every tab. It never blocks.
+func (h *Hub) Emit(event kernel.Event) {
+	data, err := json.Marshal(event)
+	if err != nil {
+		slog.Error("encode event", "error", err)
+
+		return
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	for c := range h.clients {
+		select {
+		case c.send <- data:
+		default:
+			c.drop()
+		}
+	}
+}
+
+func (h *Hub) add(c *client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.clients[c] = true
+}
+
+func (h *Hub) remove(c *client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	delete(h.clients, c)
+}
+
+// Server is the HTTP handler of the editor.
+type Server struct {
+	kernel Kernel
+	hub    *Hub
+	themes []theme.Theme
+	theme  string
+	token  string
+	assets http.Handler
+}
+
+// Config configures a server.
+type Config struct {
+	Kernel Kernel
+	Hub    *Hub
+	Themes []theme.Theme
+	Theme  string
+	// Token is the access token; a random one is made when empty.
+	Token string
+}
+
+// New returns the editor handler.
+func New(cfg Config) (*Server, error) {
+	token := cfg.Token
+	if token == "" {
+		raw := make([]byte, tokenBytes)
+		if _, err := rand.Read(raw); err != nil {
+			return nil, fmt.Errorf("token: %w", err)
+		}
+
+		token = hex.EncodeToString(raw)
+	}
+
+	assets, err := fs.Sub(dist, "dist")
+	if err != nil {
+		return nil, fmt.Errorf("assets: %w", err)
+	}
+
+	return &Server{
+		kernel: cfg.Kernel,
+		hub:    cfg.Hub,
+		themes: cfg.Themes,
+		theme:  cfg.Theme,
+		token:  token,
+		assets: http.FileServerFS(assets),
+	}, nil
+}
+
+// Token returns the access token.
+func (s *Server) Token() string { return s.token }
+
+// ServeHTTP routes editor requests.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		http.Error(w, "forbidden: open the URL that `sherry edit` printed", http.StatusForbidden)
+
+		return
+	}
+
+	if r.URL.Query().Has(TokenParam) {
+		// The editor runs on plain HTTP on localhost, so the cookie cannot be Secure.
+		//nolint:gosec // See above.
+		http.SetCookie(w, &http.Cookie{
+			Name: CookieName, Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+
+	if r.URL.Path == "/ws" {
+		s.serveWS(w, r)
+
+		return
+	}
+
+	s.assets.ServeHTTP(w, r)
+}
+
+// Dispatch applies one browser action to the kernel.
+func (s *Server) Dispatch(msg ClientMessage) error {
+	var err error
+
+	switch msg.Type {
+	case MsgSave:
+		err = s.kernel.Save(msg.Cells)
+	case MsgRun:
+		err = s.kernel.Run(msg.Cell, msg.Size)
+	case MsgRunAll:
+		s.kernel.RunAll()
+	case MsgStop:
+		err = s.kernel.Stop(msg.Cell)
+	case MsgWidget:
+		err = s.kernel.SetWidget(msg.Name, msg.Value)
+	case MsgInput:
+		err = s.kernel.Input(msg.Cell, msg.Data)
+	case MsgResize:
+		err = s.kernel.Resize(msg.Cell, msg.Size)
+	default:
+		err = fmt.Errorf("%q: %w", msg.Type, ErrUnknownMessage)
+	}
+
+	if err != nil {
+		return fmt.Errorf("%s: %w", msg.Type, err)
+	}
+
+	return nil
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	matches := func(value string) bool {
+		return subtle.ConstantTimeCompare([]byte(value), []byte(s.token)) == 1
+	}
+
+	if cookie, err := r.Cookie(CookieName); err == nil && matches(cookie.Value) {
+		return true
+	}
+
+	return matches(r.URL.Query().Get(TokenParam))
+}
+
+func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+
+	conn.SetReadLimit(MaxMessage)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	c := &client{send: make(chan []byte, ClientBuffer), gone: make(chan struct{})}
+
+	// Register while the kernel is locked for the snapshot: the tab gets
+	// every event after the snapshot and none before it.
+	snap := s.kernel.SnapshotAnd(func() { s.hub.add(c) })
+	defer s.hub.remove(c)
+
+	hello, err := json.Marshal(Hello{Type: MsgHello, Notebook: snap, Themes: s.themes, Theme: s.theme})
+	if err != nil {
+		_ = conn.Close(websocket.StatusInternalError, "encode hello")
+
+		return
+	}
+
+	go s.writeLoop(ctx, cancel, conn, c, hello)
+
+	s.readLoop(ctx, conn, c)
+	_ = conn.CloseNow()
+}
+
+func (s *Server) writeLoop(
+	ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, c *client, hello []byte,
+) {
+	defer cancel()
+
+	write := func(data []byte) bool {
+		wctx, wcancel := context.WithTimeout(ctx, WriteTimeout)
+		defer wcancel()
+
+		return conn.Write(wctx, websocket.MessageText, data) == nil
+	}
+
+	if !write(hello) {
+		return
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.gone:
+			_ = conn.Close(websocket.StatusTryAgainLater, "client too slow")
+
+			return
+		case data := <-c.send:
+			if !write(data) {
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) readLoop(ctx context.Context, conn *websocket.Conn, c *client) {
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+
+		var msg ClientMessage
+		if err := json.Unmarshal(data, &msg); err != nil {
+			s.reply(c, kernel.Event{Type: kernel.EventError, Error: "bad message: " + err.Error()})
+
+			continue
+		}
+
+		if err := s.Dispatch(msg); err != nil {
+			s.reply(c, kernel.Event{Type: kernel.EventError, Cell: msg.Cell, Error: err.Error()})
+		}
+	}
+}
+
+func (s *Server) reply(c *client, event kernel.Event) {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+
+	select {
+	case c.send <- data:
+	default:
+		c.drop()
+	}
+}

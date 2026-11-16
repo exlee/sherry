@@ -1,0 +1,278 @@
+// Command sherry edits bash scripts as reactive notebooks in the browser.
+//
+//	sherry edit FILE.sh   open FILE.sh in the browser editor
+//	sherry ui KIND ARGS   show a UI element in the output of a cell
+//	sherry themes         list the color themes
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"syscall"
+	"time"
+
+	"axk.sh/sherry/internal/kernel"
+	"axk.sh/sherry/internal/server"
+	"axk.sh/sherry/internal/theme"
+	"axk.sh/sherry/internal/uiproto"
+)
+
+//go:embed template.sh
+var template string
+
+const usage = `usage:
+  sherry edit [flags] FILE.sh   open FILE.sh in the browser editor
+  sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
+  sherry ui link URL [LABEL]
+  sherry ui html [HTML]         HTML from the arguments or standard input
+  sherry themes                 list the color themes
+  sherry version
+`
+
+// newFileMode is the mode of a notebook that `sherry edit` creates.
+const newFileMode = 0o600
+
+// ReadHeaderTimeout bounds the request headers of the editor.
+const ReadHeaderTimeout = 10 * time.Second
+
+// ShutdownGrace bounds the HTTP shutdown.
+const ShutdownGrace = 3 * time.Second
+
+var errUsage = errors.New("bad usage")
+
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		if errors.Is(err, errUsage) || errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprint(os.Stderr, usage)
+		}
+
+		if !errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprintln(os.Stderr, "sherry:", err)
+		}
+
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		return errUsage
+	}
+
+	switch args[0] {
+	case "edit":
+		return edit(args[1:], stdout, stderr)
+	case "ui":
+		return ui(args[1:], stdin, stdout)
+	case "themes":
+		themes, errs := theme.Load(theme.UserDir())
+		for _, t := range themes {
+			_, _ = fmt.Fprintln(stdout, t.Name)
+		}
+
+		return errors.Join(errs...)
+	case "version":
+		_, _ = fmt.Fprintln(stdout, version())
+
+		return nil
+	case "help", "-h", "--help":
+		_, _ = fmt.Fprint(stdout, usage)
+
+		return nil
+	}
+
+	return fmt.Errorf("%w: unknown command %q", errUsage, args[0])
+}
+
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		return info.Main.Version
+	}
+
+	return "unknown"
+}
+
+func ui(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("%w: ui needs an element kind", errUsage)
+	}
+
+	var body string
+
+	if args[0] == string(uiproto.KindHTML) && len(args) == 1 {
+		data, err := io.ReadAll(stdin)
+		if err != nil {
+			return fmt.Errorf("read html: %w", err)
+		}
+
+		body = string(data)
+	}
+
+	element, err := uiproto.ParseArgs(args[0], args[1:], body)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+
+	encoded, err := uiproto.Encode(element)
+	if err != nil {
+		return fmt.Errorf("ui: %w", err)
+	}
+
+	if _, err := stdout.Write(encoded); err != nil {
+		return fmt.Errorf("write ui element: %w", err)
+	}
+
+	return nil
+}
+
+type editFlags struct {
+	addr   string
+	theme  string
+	bash   string
+	noOpen bool
+	runAll bool
+}
+
+func edit(args []string, stdout, stderr io.Writer) error {
+	var opts editFlags
+
+	flags := flag.NewFlagSet("edit", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.StringVar(&opts.addr, "addr", "127.0.0.1:0", "listen address")
+	flags.StringVar(&opts.theme, "theme", theme.Default, "color theme (see `sherry themes`)")
+	flags.StringVar(&opts.bash, "bash", "bash", "bash executable")
+	flags.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
+	flags.BoolVar(&opts.runAll, "run", false, "run every cell on start")
+
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("edit: %w", err)
+	}
+
+	if flags.NArg() != 1 {
+		return fmt.Errorf("%w: edit needs one FILE", errUsage)
+	}
+
+	path, err := filepath.Abs(flags.Arg(0))
+	if err != nil {
+		return fmt.Errorf("edit: %w", err)
+	}
+
+	src, err := readOrCreate(path)
+	if err != nil {
+		return err
+	}
+
+	themes, themeErrs := theme.Load(theme.UserDir())
+	for _, err := range themeErrs {
+		_, _ = fmt.Fprintln(stderr, "sherry: theme:", err)
+	}
+
+	if _, err := theme.Find(themes, opts.theme); err != nil {
+		return fmt.Errorf("edit: %w", err)
+	}
+
+	bin, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("edit: %w", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	hub := server.NewHub()
+	k := kernel.New(kernel.Config{Path: path, Bash: opts.bash, Bin: bin, Env: os.Environ(), Emit: hub.Emit}, src)
+
+	defer k.Close()
+
+	srv, err := server.New(server.Config{Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme})
+	if err != nil {
+		return fmt.Errorf("edit: %w", err)
+	}
+
+	return serve(ctx, srv, k, opts, stdout)
+}
+
+func serve(ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editFlags, stdout io.Writer) error {
+	var lc net.ListenConfig
+
+	listener, err := lc.Listen(ctx, "tcp", opts.addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+
+	url := fmt.Sprintf("http://%s/?%s=%s", listener.Addr(), server.TokenParam, srv.Token())
+	_, _ = fmt.Fprintln(stdout, "sherry: editing at", url)
+
+	httpServer := &http.Server{Handler: srv, ReadHeaderTimeout: ReadHeaderTimeout}
+
+	errc := make(chan error, 1)
+
+	go func() { errc <- httpServer.Serve(listener) }()
+
+	if opts.runAll {
+		k.RunAll()
+	}
+
+	if !opts.noOpen {
+		openBrowser(url)
+	}
+
+	select {
+	case err := <-errc:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownGrace)
+	defer cancel()
+
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+
+	return nil
+}
+
+func readOrCreate(path string) (string, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // The user names the notebook to edit.
+	if err == nil {
+		return string(data), nil
+	}
+
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("edit: %w", err)
+	}
+
+	if err := os.WriteFile(path, []byte(template), newFileMode); err != nil {
+		return "", fmt.Errorf("edit: create %s: %w", path, err)
+	}
+
+	return template, nil
+}
+
+func openBrowser(url string) {
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+
+	//nolint:gosec,noctx // Opens the editor URL that sherry itself built; the command outlives no context.
+	cmd := exec.Command(name, url)
+	if err := cmd.Start(); err != nil {
+		return
+	}
+
+	go func() { _ = cmd.Wait() }()
+}

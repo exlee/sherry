@@ -1,0 +1,927 @@
+// Package kernel holds the state of an open notebook: cells, widget values,
+// cell outputs and runs. It decides which cells rerun when a widget or an
+// upstream output changes.
+package kernel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+
+	"axk.sh/sherry/internal/capture"
+	"axk.sh/sherry/internal/notebook"
+	"axk.sh/sherry/internal/runner"
+	"axk.sh/sherry/internal/shellast"
+	"axk.sh/sherry/internal/uiproto"
+)
+
+// Status is the run state of a cell.
+type Status string
+
+// Cell statuses.
+const (
+	StatusIdle      Status = "idle"
+	StatusQueued    Status = "queued"
+	StatusRunning   Status = "running"
+	StatusDone      Status = "done"
+	StatusFailed    Status = "failed"
+	StatusStale     Status = "stale"
+	StatusCancelled Status = "cancelled"
+)
+
+// EventType names a kernel event.
+type EventType string
+
+// Event types.
+const (
+	EventNotebook EventType = "notebook"
+	EventStatus   EventType = "status"
+	EventOutput   EventType = "output"
+	EventClear    EventType = "clear"
+	EventValues   EventType = "values"
+	EventError    EventType = "error"
+)
+
+// newFileMode is the mode of a notebook file that Save creates.
+const newFileMode = 0o644
+
+// DefaultLogLimit is the number of output bytes kept per cell for replay.
+const DefaultLogLimit = 512 * 1024
+
+// Kernel errors.
+var (
+	ErrNoCell   = errors.New("no such cell")
+	ErrNoWidget = errors.New("no such widget")
+)
+
+// Process is a started cell run.
+type Process interface {
+	Write(data []byte) error
+	Resize(size runner.Size) error
+	Wait() runner.Result
+}
+
+// StartFunc starts a cell run.
+type StartFunc func(ctx context.Context, spec runner.Spec, out runner.Output) (Process, error)
+
+// StartBash starts a cell with the bash runner.
+//
+//nolint:ireturn // StartBash adapts runner.Start to StartFunc.
+func StartBash(ctx context.Context, spec runner.Spec, out runner.Output) (Process, error) {
+	proc, err := runner.Start(ctx, spec, out)
+	if err != nil {
+		return nil, fmt.Errorf("start cell: %w", err)
+	}
+
+	return proc, nil
+}
+
+// Config configures a kernel.
+type Config struct {
+	// Path is the notebook file. Save writes to it.
+	Path string
+	Bash string
+	// Bin is the sherry executable for the `sherry` function in cells.
+	Bin string
+	Env []string
+	// Start starts runs; StartBash when nil.
+	Start StartFunc
+	// Emit receives every event. It must not block.
+	Emit     func(Event)
+	LogLimit int
+}
+
+// Event is one message from the kernel to the browser.
+type Event struct {
+	Type     EventType         `json:"type"`
+	Cell     string            `json:"cell,omitempty"`
+	Stream   runner.Stream     `json:"stream,omitempty"`
+	Data     []byte            `json:"data,omitempty"`
+	Element  *uiproto.Element  `json:"element,omitempty"`
+	Status   Status            `json:"status,omitempty"`
+	Exit     *int              `json:"exit,omitempty"`
+	Outputs  []OutputVar       `json:"outputs,omitempty"`
+	Notebook *Snapshot         `json:"notebook,omitempty"`
+	Values   map[string]string `json:"values,omitempty"`
+	Error    string            `json:"error,omitempty"`
+}
+
+// OutputVar is one variable or function that a cell run changed.
+type OutputVar struct {
+	Name     string `json:"name"`
+	Func     bool   `json:"func,omitempty"`
+	Exported bool   `json:"exported,omitempty"`
+	Unset    bool   `json:"unset,omitempty"`
+	Decl     string `json:"decl,omitempty"`
+}
+
+// LogEntry is one piece of recorded cell output.
+type LogEntry struct {
+	Stream  runner.Stream    `json:"stream"`
+	Data    []byte           `json:"data,omitempty"`
+	Element *uiproto.Element `json:"element,omitempty"`
+}
+
+// CellView is the browser view of one cell.
+type CellView struct {
+	ID           string                 `json:"id"`
+	Marker       string                 `json:"marker"`
+	Body         string                 `json:"body"`
+	Header       notebook.Header        `json:"header"`
+	HeaderError  string                 `json:"headerError,omitempty"`
+	Widgets      []notebook.Widget      `json:"widgets"`
+	WidgetErrors []notebook.WidgetError `json:"widgetErrors,omitempty"`
+	Analysis     shellast.Analysis      `json:"analysis"`
+	Status       Status                 `json:"status"`
+	Exit         *int                   `json:"exit,omitempty"`
+	Outputs      []OutputVar            `json:"outputs"`
+	Log          []LogEntry             `json:"log"`
+}
+
+// Snapshot is the full browser view of the notebook.
+type Snapshot struct {
+	File   string            `json:"file"`
+	Cells  []CellView        `json:"cells"`
+	Values map[string]string `json:"values"`
+}
+
+// CellInput is one cell sent by the browser on save. An empty or unknown ID
+// makes a new cell.
+type CellInput struct {
+	ID     string `json:"id"`
+	Marker string `json:"marker"`
+	Body   string `json:"body"`
+}
+
+type activeRun struct {
+	cancel    context.CancelFunc
+	proc      Process
+	cancelled bool
+	requeue   bool
+}
+
+type cell struct {
+	view     CellView
+	delta    capture.Delta
+	hasDelta bool
+	logBytes int
+	run      *activeRun
+}
+
+func (c *cell) kind() notebook.Kind { return c.view.Header.Kind }
+
+func (c *cell) runnable() bool {
+	return c.view.HeaderError == "" && c.view.Analysis.Err == "" && c.view.Analysis.Statements > 0
+}
+
+func (c *cell) setSource(marker, body string) {
+	c.view.Marker = marker
+	c.view.Body = body
+	c.view.HeaderError = ""
+
+	header, err := notebook.ParseMarker(marker)
+	if err != nil {
+		c.view.HeaderError = err.Error()
+	}
+
+	c.view.Header = header
+	c.view.Widgets, c.view.WidgetErrors = notebook.ParseWidgets(body)
+	c.view.Analysis = shellast.Analyze(body)
+}
+
+// Kernel is the state of one open notebook. Its methods are safe for
+// concurrent use.
+type Kernel struct {
+	cfg    Config
+	ctx    context.Context //nolint:containedctx // Lifetime of the kernel; every run derives from it.
+	cancel context.CancelFunc
+	wake   chan struct{}
+	wg     sync.WaitGroup
+
+	mu     sync.Mutex
+	cells  []*cell
+	values map[string]string
+	queue  map[*cell]bool
+	nextID int
+}
+
+// New opens the notebook source src and starts the run worker.
+func New(cfg Config, src string) *Kernel {
+	if cfg.Start == nil {
+		cfg.Start = StartBash
+	}
+
+	if cfg.Emit == nil {
+		cfg.Emit = func(Event) {}
+	}
+
+	if cfg.LogLimit <= 0 {
+		cfg.LogLimit = DefaultLogLimit
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	k := &Kernel{
+		cfg:    cfg,
+		ctx:    ctx,
+		cancel: cancel,
+		wake:   make(chan struct{}, 1),
+		values: map[string]string{},
+		queue:  map[*cell]bool{},
+	}
+
+	for _, raw := range notebook.Parse(src) {
+		k.cells = append(k.cells, k.newCell(CellInput{Marker: raw.Marker, Body: raw.Body}))
+	}
+
+	k.refreshValues()
+
+	k.wg.Go(k.worker)
+
+	return k
+}
+
+// Close stops all runs and the worker.
+func (k *Kernel) Close() {
+	k.cancel()
+	k.wg.Wait()
+}
+
+// Snapshot returns the full view of the notebook.
+func (k *Kernel) Snapshot() Snapshot {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	return k.snapshot()
+}
+
+// SnapshotAnd returns the full view and calls fn before any later event is
+// emitted. A subscriber registers in fn to get exactly the events after the
+// snapshot.
+func (k *Kernel) SnapshotAnd(fn func()) Snapshot {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	snap := k.snapshot()
+
+	fn()
+
+	return snap
+}
+
+// Save replaces the cells, writes the notebook file and returns the new
+// view. Cells keep their outputs when their ID is known.
+func (k *Kernel) Save(inputs []CellInput) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	known := map[string]*cell{}
+	for _, c := range k.cells {
+		known[c.view.ID] = c
+	}
+
+	cells := make([]*cell, 0, len(inputs))
+	raw := make([]notebook.Cell, 0, len(inputs))
+
+	for _, input := range inputs {
+		c, ok := known[input.ID]
+		if ok {
+			delete(known, input.ID)
+			c.setSource(input.Marker, input.Body)
+		} else {
+			c = k.newCell(input)
+		}
+
+		cells = append(cells, c)
+		raw = append(raw, notebook.Cell{Marker: input.Marker, Body: input.Body})
+	}
+
+	for _, gone := range known {
+		delete(k.queue, gone)
+
+		if gone.run != nil {
+			gone.run.cancelled = true
+			gone.run.cancel()
+		}
+	}
+
+	k.cells = cells
+	k.refreshValues()
+
+	snap := k.snapshot()
+	k.cfg.Emit(Event{Type: EventNotebook, Notebook: &snap})
+
+	return writeAtomic(k.cfg.Path, notebook.Format(raw))
+}
+
+// Run queues a cell. A PTY cell starts at once.
+func (k *Kernel) Run(id string, size runner.Size) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	c, _, err := k.find(id)
+	if err != nil {
+		return err
+	}
+
+	if c.kind() == notebook.KindPTY {
+		if c.run == nil {
+			k.startPTY(c, size)
+		}
+
+		return nil
+	}
+
+	k.schedule(c)
+	k.signal()
+
+	return nil
+}
+
+// RunAll queues every runnable plain cell.
+func (k *Kernel) RunAll() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	for _, c := range k.cells {
+		if c.kind() == notebook.KindCell && c.runnable() {
+			k.schedule(c)
+		}
+	}
+
+	k.signal()
+}
+
+// Stop cancels a queued or running cell.
+func (k *Kernel) Stop(id string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	c, _, err := k.find(id)
+	if err != nil {
+		return err
+	}
+
+	if k.queue[c] {
+		delete(k.queue, c)
+		k.setStatus(c, StatusIdle)
+	}
+
+	if c.run != nil {
+		c.run.cancelled = true
+		c.run.requeue = false
+		c.run.cancel()
+	}
+
+	return nil
+}
+
+// Input sends terminal input to a running PTY cell.
+func (k *Kernel) Input(id string, data []byte) error {
+	k.mu.Lock()
+	c, _, err := k.find(id)
+
+	var proc Process
+	if err == nil && c.run != nil {
+		proc = c.run.proc
+	}
+	k.mu.Unlock()
+
+	if err != nil || proc == nil {
+		return err
+	}
+
+	if err := proc.Write(data); err != nil {
+		return fmt.Errorf("input: %w", err)
+	}
+
+	return nil
+}
+
+// Resize changes the terminal size of a running PTY cell.
+func (k *Kernel) Resize(id string, size runner.Size) error {
+	k.mu.Lock()
+	c, _, err := k.find(id)
+
+	var proc Process
+	if err == nil && c.run != nil {
+		proc = c.run.proc
+	}
+	k.mu.Unlock()
+
+	if err != nil || proc == nil {
+		return err
+	}
+
+	if err := proc.Resize(size); err != nil {
+		return fmt.Errorf("resize: %w", err)
+	}
+
+	return nil
+}
+
+// SetWidget changes a widget value and reruns the cells that read it.
+func (k *Kernel) SetWidget(name, value string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	widget, ok := k.widgets()[name]
+	if !ok {
+		return fmt.Errorf("%q: %w", name, ErrNoWidget)
+	}
+
+	value, err := widget.Normalize(value)
+	if err != nil {
+		return fmt.Errorf("widget: %w", err)
+	}
+
+	if k.values[name] == value {
+		return nil
+	}
+
+	k.values[name] = value
+	k.cfg.Emit(Event{Type: EventValues, Values: k.copyValues()})
+
+	key := capture.Key{Kind: capture.Var, Name: name}
+	k.propagate(-1, []capture.Key{key}, k.setupReads(key))
+	k.signal()
+
+	return nil
+}
+
+// newCell makes a cell. The browser picks IDs for the cells it adds, so it
+// can match them without waiting for the server; other cells get "cN".
+func (k *Kernel) newCell(input CellInput) *cell {
+	id := input.ID
+
+	if id == "" || slices.ContainsFunc(k.cells, func(c *cell) bool { return c.view.ID == id }) {
+		k.nextID++
+		id = "c" + strconv.Itoa(k.nextID)
+	}
+
+	c := &cell{view: CellView{ID: id, Status: StatusIdle, Outputs: []OutputVar{}, Log: []LogEntry{}}}
+	c.setSource(input.Marker, input.Body)
+
+	return c
+}
+
+func (k *Kernel) snapshot() Snapshot {
+	snap := Snapshot{File: k.cfg.Path, Values: k.copyValues()}
+
+	for _, c := range k.cells {
+		view := c.view
+		view.Log = slices.Clone(c.view.Log)
+		snap.Cells = append(snap.Cells, view)
+	}
+
+	return snap
+}
+
+func (k *Kernel) copyValues() map[string]string {
+	return maps.Clone(k.values)
+}
+
+// widgets returns the first declaration of every widget name, in file order.
+func (k *Kernel) widgets() map[string]notebook.Widget {
+	widgets := map[string]notebook.Widget{}
+
+	for _, c := range k.cells {
+		for _, widget := range c.view.Widgets {
+			if _, ok := widgets[widget.Name]; !ok {
+				widgets[widget.Name] = widget
+			}
+		}
+	}
+
+	return widgets
+}
+
+// refreshValues keeps every widget value that is still valid and resets the
+// others to their defaults.
+func (k *Kernel) refreshValues() {
+	values := map[string]string{}
+
+	for name, widget := range k.widgets() {
+		values[name] = widget.Default()
+
+		if old, ok := k.values[name]; ok {
+			if value, err := widget.Normalize(old); err == nil {
+				values[name] = value
+			}
+		}
+	}
+
+	k.values = values
+}
+
+func (k *Kernel) find(id string) (*cell, int, error) {
+	for index, c := range k.cells {
+		if c.view.ID == id {
+			return c, index, nil
+		}
+	}
+
+	return nil, -1, fmt.Errorf("%q: %w", id, ErrNoCell)
+}
+
+func (k *Kernel) nodes() []Node {
+	nodes := make([]Node, len(k.cells))
+
+	for index, c := range k.cells {
+		if c.kind() == notebook.KindSetup {
+			continue
+		}
+
+		nodes[index] = Node{
+			Inputs: c.view.Analysis.Inputs,
+			Calls:  c.view.Analysis.Calls,
+			Auto:   c.kind() == notebook.KindCell && c.runnable(),
+		}
+	}
+
+	return nodes
+}
+
+func (k *Kernel) setStatus(c *cell, status Status) {
+	c.view.Status = status
+	k.cfg.Emit(Event{Type: EventStatus, Cell: c.view.ID, Status: status, Exit: c.view.Exit, Outputs: c.view.Outputs})
+}
+
+// schedule queues a cell, or restarts it when it is running.
+func (k *Kernel) schedule(c *cell) {
+	if c.run != nil {
+		c.run.cancelled = true
+		c.run.requeue = true
+		c.run.cancel()
+
+		return
+	}
+
+	k.queue[c] = true
+	k.setStatus(c, StatusQueued)
+}
+
+func (k *Kernel) signal() {
+	select {
+	case k.wake <- struct{}{}:
+	default:
+	}
+}
+
+// setupReads reports whether a setup cell reads key. Setup runs before
+// every cell, so such a change affects every cell.
+func (k *Kernel) setupReads(key capture.Key) bool {
+	for _, c := range k.cells {
+		if c.kind() == notebook.KindSetup && (Node{Inputs: c.view.Analysis.Inputs, Calls: c.view.Analysis.Calls}).Reads(key) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (k *Kernel) propagate(from int, changed []capture.Key, everything bool) {
+	nodes := k.nodes()
+
+	rerun, stale := Affected(nodes, from, changed)
+
+	if everything {
+		rerun, stale = nil, nil
+
+		for index, node := range nodes {
+			switch {
+			case node.Auto:
+				rerun = append(rerun, index)
+			case k.cells[index].kind() == notebook.KindPTY:
+				stale = append(stale, index)
+			}
+		}
+	}
+
+	for _, index := range rerun {
+		k.schedule(k.cells[index])
+	}
+
+	for _, index := range stale {
+		if c := k.cells[index]; c.run == nil {
+			k.setStatus(c, StatusStale)
+		}
+	}
+}
+
+func (k *Kernel) worker() {
+	for {
+		select {
+		case <-k.ctx.Done():
+			return
+		case <-k.wake:
+		}
+
+		for k.runNext() {
+		}
+	}
+}
+
+// next returns the first queued cell in file order that is not running.
+func (k *Kernel) next() *cell {
+	for _, c := range k.cells {
+		if k.queue[c] && c.run == nil {
+			return c
+		}
+	}
+
+	return nil
+}
+
+func (k *Kernel) runNext() bool {
+	k.mu.Lock()
+
+	c := k.next()
+	if c == nil {
+		k.mu.Unlock()
+
+		return false
+	}
+
+	delete(k.queue, c)
+
+	ctx, cancel := context.WithCancel(k.ctx)
+	run := &activeRun{cancel: cancel}
+	c.run = run
+	spec := k.spec(c, runner.Size{})
+
+	k.clear(c)
+	k.setStatus(c, StatusRunning)
+	k.mu.Unlock()
+
+	out, flush := k.output(c)
+
+	proc, err := k.cfg.Start(ctx, spec, out)
+	if err != nil {
+		cancel()
+		k.fail(c, err)
+
+		return true
+	}
+
+	k.mu.Lock()
+	run.proc = proc
+	k.mu.Unlock()
+
+	result := proc.Wait()
+
+	flush()
+
+	cancel()
+	k.finish(c, run, result)
+
+	return true
+}
+
+func (k *Kernel) startPTY(c *cell, size runner.Size) {
+	ctx, cancel := context.WithCancel(k.ctx)
+	run := &activeRun{cancel: cancel}
+	c.run = run
+	spec := k.spec(c, size)
+
+	k.clear(c)
+	k.setStatus(c, StatusRunning)
+
+	out, flush := k.output(c)
+
+	k.wg.Go(func() {
+		proc, err := k.cfg.Start(ctx, spec, out)
+		if err != nil {
+			cancel()
+			k.fail(c, err)
+
+			return
+		}
+
+		k.mu.Lock()
+		run.proc = proc
+		k.mu.Unlock()
+
+		result := proc.Wait()
+
+		flush()
+		cancel()
+		k.finish(c, run, result)
+	})
+}
+
+func (k *Kernel) fail(c *cell, err error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	c.run = nil
+	c.view.Exit = nil
+	k.cfg.Emit(Event{Type: EventError, Cell: c.view.ID, Error: err.Error()})
+	k.setStatus(c, StatusFailed)
+}
+
+// spec builds the run of cell c: setup cells, widget values and the
+// outputs of every earlier cell.
+func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
+	spec := runner.Spec{
+		Bash:    k.cfg.Bash,
+		Dir:     filepath.Dir(k.cfg.Path),
+		File:    k.cfg.Path,
+		Bin:     k.cfg.Bin,
+		Env:     k.cfg.Env,
+		Widgets: k.copyValues(),
+		Name:    c.view.Header.Name,
+		Body:    c.view.Body,
+		PTY:     c.kind() == notebook.KindPTY,
+		Size:    size,
+		Restore: capture.Delta{Set: map[capture.Key]string{}},
+	}
+
+	if spec.Name == "" {
+		spec.Name = c.view.ID
+	}
+
+	for _, other := range k.cells {
+		if other == c {
+			break
+		}
+
+		if other.kind() == notebook.KindSetup {
+			continue
+		}
+
+		if other.hasDelta {
+			spec.Restore = spec.Restore.Then(other.delta)
+		}
+	}
+
+	if c.kind() != notebook.KindSetup {
+		for _, other := range k.cells {
+			if other.kind() == notebook.KindSetup && other.runnable() {
+				spec.Setup += other.view.Body + "\n"
+			}
+		}
+	}
+
+	return spec
+}
+
+func (k *Kernel) clear(c *cell) {
+	c.view.Log = []LogEntry{}
+	c.logBytes = 0
+	c.view.Exit = nil
+	k.cfg.Emit(Event{Type: EventClear, Cell: c.view.ID})
+}
+
+// output returns the receiver for the output of one run of c, and the
+// function that flushes an unfinished UI sequence after the run.
+func (k *Kernel) output(c *cell) (runner.Output, func()) {
+	var splitter uiproto.Splitter
+
+	flush := func() {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+
+		for _, event := range splitter.Flush() {
+			k.record(c, LogEntry{Stream: runner.Stdout, Data: event.Text})
+		}
+	}
+
+	return func(stream runner.Stream, data []byte) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+
+		if stream != runner.Stdout {
+			k.record(c, LogEntry{Stream: stream, Data: data})
+
+			return
+		}
+
+		for _, event := range splitter.Write(data) {
+			k.record(c, LogEntry{Stream: stream, Data: event.Text, Element: event.Element})
+		}
+	}, flush
+}
+
+func (k *Kernel) record(c *cell, entry LogEntry) {
+	c.view.Log = append(c.view.Log, entry)
+	c.logBytes += len(entry.Data)
+
+	for c.logBytes > k.cfg.LogLimit && len(c.view.Log) > 1 {
+		c.logBytes -= len(c.view.Log[0].Data)
+		c.view.Log = c.view.Log[1:]
+	}
+
+	k.cfg.Emit(Event{Type: EventOutput, Cell: c.view.ID, Stream: entry.Stream, Data: entry.Data, Element: entry.Element})
+}
+
+func (k *Kernel) finish(c *cell, run *activeRun, result runner.Result) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	defer k.signal()
+
+	c.run = nil
+
+	_, index, err := k.find(c.view.ID)
+	if err != nil {
+		return
+	}
+
+	if run.cancelled {
+		if run.requeue {
+			k.queue[c] = true
+			k.setStatus(c, StatusQueued)
+		} else {
+			k.setStatus(c, StatusCancelled)
+		}
+
+		return
+	}
+
+	exit := result.Exit
+	c.view.Exit = &exit
+
+	if result.CaptureErr != nil {
+		k.cfg.Emit(Event{Type: EventError, Cell: c.view.ID, Error: result.CaptureErr.Error()})
+	}
+
+	changed := result.Delta.Keys()
+	if c.hasDelta {
+		changed = c.delta.Changed(result.Delta)
+	}
+
+	if c.kind() != notebook.KindSetup && result.CaptureErr == nil {
+		c.delta = result.Delta
+		c.hasDelta = true
+		c.view.Outputs = outputVars(result.Delta)
+	}
+
+	status := StatusDone
+	if exit != 0 {
+		status = StatusFailed
+	}
+
+	k.setStatus(c, status)
+
+	if c.kind() != notebook.KindSetup && len(changed) > 0 {
+		k.propagate(index, changed, false)
+	}
+}
+
+func writeAtomic(path, content string) error {
+	if path == "" {
+		return nil
+	}
+
+	mode := os.FileMode(newFileMode)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+
+	_, writeErr := tmp.WriteString(content)
+	closeErr := tmp.Close()
+
+	if err := errors.Join(writeErr, closeErr, os.Chmod(tmp.Name(), mode)); err != nil {
+		_ = os.Remove(tmp.Name())
+
+		return fmt.Errorf("save: %w", err)
+	}
+
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+
+		return fmt.Errorf("save: %w", err)
+	}
+
+	return nil
+}
+
+func outputVars(delta capture.Delta) []OutputVar {
+	keys := delta.Keys()
+	vars := make([]OutputVar, 0, len(keys))
+
+	for _, key := range keys {
+		decl, set := delta.Set[key]
+		vars = append(vars, OutputVar{
+			Name:     key.Name,
+			Func:     key.Kind == capture.Func,
+			Exported: set && key.Kind == capture.Var && capture.Exported(decl),
+			Unset:    !set,
+			Decl:     decl,
+		})
+	}
+
+	return vars
+}
