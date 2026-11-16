@@ -19,7 +19,21 @@ const highlight = HighlightStyle.define([
   { tag: [tags.operator, tags.standard(tags.variableName), tags.attributeName], color: "var(--operator)" },
 ]);
 
-const WIDGET_LINE = /^\s*#\s*@[A-Za-z]+/;
+// Editor colors come from the sherry theme variables. The rules live in an
+// EditorView.theme so that they take precedence over the CodeMirror base
+// theme, which otherwise wins on focus (white gutter, bigger font).
+const editorTheme = EditorView.theme({
+  "&": { borderTop: "1px solid var(--border)", fontSize: "13px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "var(--mono)" },
+  ".cm-gutters": { background: "var(--surface)", color: "var(--muted)", borderRight: "1px solid var(--border)" },
+  ".cm-activeLine": { background: "color-mix(in srgb, var(--surfaceAlt) 60%, transparent)" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
+  "& .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { background: "var(--selection)" },
+  ".cm-widget-line": { background: "color-mix(in srgb, var(--accent) 10%, transparent)" },
+});
+
+const WIDGET_LINE =/^\s*#\s*@[A-Za-z]+/;
 const widgetLine = Decoration.line({ class: "cm-widget-line" });
 
 // Marks "# @widget" lines, so they read as declarations, not comments.
@@ -135,6 +149,7 @@ export class Cell {
       state: EditorState.create({
         doc: view.body,
         extensions: [
+          editorTheme,
           lineNumbers(),
           history(),
           drawSelection(),

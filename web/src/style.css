@@ -131,15 +131,6 @@ select, input, textarea {
 
 .cell-errors { padding: 4px 10px; color: var(--danger); font: 12px var(--mono); }
 
-.editor { border-top: 1px solid var(--border); font-size: 13px; }
-.editor .cm-content, .editor .cm-gutters { font-family: var(--mono); }
-.editor .cm-gutters { background: var(--surface); color: var(--muted); border-right: 1px solid var(--border); }
-.editor .cm-activeLine { background: color-mix(in srgb, var(--surfaceAlt) 60%, transparent); }
-.editor .cm-activeLineGutter { background: var(--surfaceAlt); }
-.editor .cm-cursor { border-left-color: var(--accent); }
-.editor .cm-selectionBackground, .editor.cm-focused .cm-selectionBackground { background: var(--selection) !important; }
-.editor .cm-widget-line { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.editor.cm-focused { outline: none; }
 
 .widgets { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 8px 10px; border-top: 1px solid var(--border); background: var(--surfaceAlt); }
 [hidden] { display: none !important; }

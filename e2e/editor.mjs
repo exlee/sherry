@@ -143,6 +143,32 @@ try {
   }, sessionId);
   await waitFor(cdp, sessionId, text("total: 4.5"), "slider change reran the chain of dependent cells");
 
+  // A click focuses the editor. Focus must not change the gutter color or
+  // move anything in the cell.
+  const look = `(() => {
+    const cell = document.querySelector(".cell");
+    const box = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
+    const gutter = cell.querySelector(".cm-gutters");
+    const line = cell.querySelector(".cm-line");
+    return JSON.stringify({
+      gutterBackground: getComputedStyle(gutter).backgroundColor,
+      gutterBorder: getComputedStyle(gutter).borderRightColor,
+      gutter: box(gutter), line: box(line), editor: box(cell.querySelector(".cm-editor")), cell: box(cell),
+    });
+  })()`;
+  const before = JSON.parse((await cdp.send("Runtime.evaluate", { expression: look }, sessionId)).result.value);
+  const [x, y] = before.line;
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await cdp.send("Input.dispatchMouseEvent", { type, x: x + 40, y: y + 4, button: "left", clickCount: 1 }, sessionId);
+  }
+  await waitFor(cdp, sessionId, `document.querySelector(".cell .cm-editor.cm-focused")`, "click focused the editor");
+  const after = JSON.parse((await cdp.send("Runtime.evaluate", { expression: look }, sessionId)).result.value);
+  const changed = Object.keys(before).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  if (changed.length > 0) {
+    throw new Error(`focus changed ${changed.map((key) => `${key}: ${JSON.stringify(before[key])} -> ${JSON.stringify(after[key])}`).join("; ")}`);
+  }
+  step("ok: focus kept gutter color and layout");
+
   // Typing saves the notebook and the server sends it back. The widgets and
   // chips must stay the same DOM nodes, or the page flickers.
   await cdp.send("Runtime.evaluate", {
