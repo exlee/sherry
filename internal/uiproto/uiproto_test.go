@@ -241,8 +241,8 @@ func BenchmarkSplitter(b *testing.B) {
 	}
 }
 
-// TestRender checks that render wraps the content in marker lines for the
-// mode and back to text, and that other modes fail.
+// TestRender checks that render prints one marker line for the mode and then
+// the content, and that other modes fail.
 func TestRender(t *testing.T) {
 	t.Parallel()
 
@@ -255,24 +255,12 @@ func TestRender(t *testing.T) {
 			rt.Fatal(err)
 		}
 
-		if content != "" && !strings.HasSuffix(out, "\n") {
-			rt.Fatalf("render %q does not end a line", out)
+		first, body, _ := strings.Cut(out, "\n")
+		if !strings.HasPrefix(first, uiproto.OutputMarker) || !strings.HasSuffix(first, mode) {
+			rt.Fatalf("render %q does not open with the mode line", out)
 		}
 
-		body := out
-		if mode != uiproto.OutputText {
-			lines := strings.SplitAfter(strings.TrimSuffix(out, "\n"), "\n")
-			first, last := lines[0], lines[len(lines)-1]
-
-			if !strings.HasPrefix(first, uiproto.OutputMarker) || !strings.Contains(first, mode) ||
-				!strings.HasPrefix(last, uiproto.OutputMarker) || !strings.Contains(last, uiproto.OutputText) {
-				rt.Fatalf("render %q misses the marker lines", out)
-			}
-
-			body = strings.Join(lines[1:len(lines)-1], "")
-		}
-
-		if strings.TrimSuffix(body, "\n") != strings.TrimSuffix(content, "\n") {
+		if strings.TrimSuffix(body, "\n") != strings.TrimSuffix(content, "\n") || (content != "" && !strings.HasSuffix(body, "\n")) {
 			rt.Fatalf("body %q, content %q", body, content)
 		}
 

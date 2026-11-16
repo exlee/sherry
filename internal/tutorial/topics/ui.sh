@@ -27,8 +27,8 @@ sherry ui html "<h3>HTML output</h3><p>Rendered in a sandboxed frame.</p>"
 
 # %% cell: output-modes
 # A line `%% output: MODE` renders the rest of stdout as text, markdown,
-# html, json or csv. `sherry render MODE` wraps standard input, or its
-# arguments, in those lines.
+# html, json or csv. `sherry render MODE` prints the line and then standard
+# input, or its arguments.
 echo "%% output: markdown"
 echo "## Results for *$QUERY*"
 echo "- rendered as **markdown**"

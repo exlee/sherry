@@ -92,8 +92,9 @@ A stdout line `%% output: MODE` sets how the rest of the stdout renders.
 The text after the line renders as one block and updates while the cell
 runs.
 
-`sherry render MODE [TEXT...]` prints standard input, or TEXT when the
-input is empty, between a mode line and a line back to `text`.
+`sherry render MODE [TEXT...]` prints the mode line and then standard
+input, or TEXT when the input is empty. Later output keeps the mode;
+`sherry render text` switches back.
 
 | Mode | Renders |
 | --- | --- |
