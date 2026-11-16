@@ -92,6 +92,10 @@ page has a theme selector. Add or override a theme with a JSON file in
 `~/Library/Application Support/sherry/themes/`). See
 `internal/theme/themes/dark.json` for the keys.
 
+## Keyboard shortcuts
+
+The shortcuts are copied from marimo (Mod is Cmd on macOS, Ctrl elsewhere): Mod-Enter runs a cell, Shift-Enter runs it and goes to the next cell, and Mod-Shift-o or Mod-Shift-p adds a cell above or below. Esc in the editor starts command mode, where a, b, c, x and v add, copy, cut and paste cells. Mod-Shift-h or the `?` button lists every shortcut. The table is in `web/src/shortcuts.ts`.
+
 ## Development
 
 The frontend bundle in `internal/server/dist` is committed, so `go build`

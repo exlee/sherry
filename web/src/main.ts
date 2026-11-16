@@ -1,6 +1,7 @@
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import { Cell, type CellHost } from "./cell.ts";
+import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
 import { encodeBase64, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
@@ -47,16 +48,20 @@ class App implements CellHost {
   private readonly conn = document.getElementById("conn") as HTMLElement;
   private readonly themeSelect = document.getElementById("theme") as HTMLSelectElement;
   private readonly errorBar = document.getElementById("error") as HTMLElement;
+  private readonly help = document.getElementById("help") as HTMLDialogElement;
+  private readonly mac = isMac(navigator.platform);
+  // Cell copied or cut in command mode.
+  private clipboard: { marker: string; body: string } | null = null;
 
   start(): void {
     document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll" }));
     document.getElementById("add")?.addEventListener("click", () => this.addAfter(this.cells[this.cells.length - 1]));
     this.themeSelect.addEventListener("change", () => this.pickTheme(this.themeSelect.value, true));
-    window.addEventListener("keydown", (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "s") {
-        event.preventDefault();
-        this.save();
-      }
+    // Capture phase: shortcuts win over the editor and the terminal.
+    window.addEventListener("keydown", (event) => this.key(event), true);
+    document.getElementById("shortcuts")?.addEventListener("click", () => this.toggleHelp());
+    this.help.addEventListener("click", (event) => {
+      if (event.target === this.help) this.help.close();
     });
     window.addEventListener("beforeunload", () => this.flushSave());
     this.connect();
@@ -105,11 +110,16 @@ class App implements CellHost {
   }
 
   addAfter(after: Cell | undefined): void {
+    this.insert(after ? this.cells.indexOf(after) + 1 : this.cells.length);
+  }
+
+  // insert adds a cell at index and starts editing it.
+  private insert(index: number, marker = `# %% cell: cell${this.cells.length + 1}\n`, body = ""): Cell {
     const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const view: CellView = {
       id,
-      marker: `# %% cell: cell${this.cells.length + 1}\n`,
-      body: "",
+      marker,
+      body,
       header: { kind: "cell", name: "", attrs: {} },
       widgets: [],
       analysis: { inputs: [], assigns: [], functions: [], calls: [], statements: 0 },
@@ -118,11 +128,171 @@ class App implements CellHost {
       log: [],
     };
     const cell = new Cell(view, this, this.values);
-    const index = after ? this.cells.indexOf(after) + 1 : this.cells.length;
     this.cells.splice(index, 0, cell);
     this.renderOrder();
     cell.focus();
     this.save();
+    return cell;
+  }
+
+  // Shortcuts
+
+  private key(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.isComposing) return;
+    const active = document.activeElement;
+    const cell = this.cells.find((c) => c.root.contains(active));
+    const command = cell !== undefined && active === cell.root;
+    if (event.key === "Escape" && cell?.inEditor(active) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // The search panel lives in the editor; Escape there closes it.
+      if (active?.closest(".cm-panels")) return;
+      event.preventDefault();
+      cell.select();
+      return;
+    }
+    const scopes: Scope[] = ["global"];
+    if (cell) scopes.push("cell");
+    if (command) scopes.push("command");
+    const terminal = Boolean(active?.closest(".xterm"));
+    const shortcut = find(event, scopes, this.mac, terminal);
+    if (!shortcut || !this.act(shortcut.action, cell, command, active)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  // act runs an action. It returns false when the key should keep its
+  // normal meaning.
+  private act(action: Action, cell: Cell | undefined, command: boolean, active: Element | null): boolean {
+    const index = cell ? this.cells.indexOf(cell) : -1;
+    const at = (i: number): Cell | undefined => this.cells[i];
+    // Keep the mode: command mode selects, edit mode edits.
+    const go = (target: Cell | undefined): void => {
+      if (!target) return;
+      if (command) target.select();
+      else target.focus();
+    };
+    switch (action) {
+      case "save":
+        this.save();
+        return true;
+      case "runStale":
+        for (const c of this.cells) if (c.view.status === "stale") this.run(c);
+        return true;
+      case "interrupt":
+        for (const c of this.cells) if (c.view.status === "running" || c.view.status === "queued") this.stop(c);
+        return true;
+      case "focusTop":
+        go(at(0));
+        return true;
+      case "focusBottom":
+        go(at(this.cells.length - 1));
+        return true;
+      case "help":
+        this.toggleHelp();
+        return true;
+    }
+    if (!cell) return false;
+    switch (action) {
+      case "run":
+        this.run(cell);
+        return true;
+      case "runAndNext":
+        this.run(cell);
+        if (index === this.cells.length - 1) this.insert(index + 1);
+        else go(at(index + 1));
+        return true;
+      case "runAndNewAbove":
+        this.run(cell);
+        this.insert(index);
+        return true;
+      case "focusUp":
+        go(at(index - 1));
+        return true;
+      case "focusDown":
+        go(at(index + 1));
+        return true;
+      case "moveUp":
+      case "moveDown":
+        this.move(cell, action === "moveUp" ? -1 : 1);
+        this.refocus(cell, command);
+        return true;
+      case "sendToTop":
+      case "sendToBottom":
+        this.move(cell, (action === "sendToTop" ? 0 : this.cells.length - 1) - index);
+        this.refocus(cell, command);
+        return true;
+      case "createAbove":
+        this.insert(index);
+        return true;
+      case "createBelow":
+        this.insert(index + 1);
+        return true;
+      case "delete":
+        if (!command && !(cell.inEditor(active) && cell.isEmpty())) return false;
+        this.remove(cell);
+        go(at(Math.min(index, this.cells.length - 1)));
+        return true;
+      case "split": {
+        if (!cell.inEditor(active)) return false;
+        const rest = cell.splitAtCursor();
+        this.changed();
+        this.insert(index + 1, undefined, rest);
+        return true;
+      }
+      case "edit":
+        cell.focus();
+        return true;
+      case "copy":
+      case "cut": {
+        const { marker, body } = cell.source();
+        this.clipboard = { marker, body };
+        void navigator.clipboard?.writeText(marker + body).catch(() => undefined);
+        if (action === "cut") {
+          this.remove(cell);
+          go(at(Math.min(index, this.cells.length - 1)));
+        }
+        return true;
+      }
+      case "paste":
+        if (!this.clipboard) return true;
+        this.insert(index + 1, this.clipboard.marker, this.clipboard.body).select();
+        return true;
+    }
+    return false;
+  }
+
+  // refocus restores focus after a move; replaceChildren drops it.
+  private refocus(cell: Cell, command: boolean): void {
+    if (command) cell.select();
+    else cell.focus();
+  }
+
+  private toggleHelp(): void {
+    if (this.help.open) {
+      this.help.close();
+      return;
+    }
+    const row = (keys: string[], label: string): HTMLElement => {
+      const tr = document.createElement("tr");
+      const keyCell = document.createElement("td");
+      for (const key of keys) keyCell.append(Object.assign(document.createElement("kbd"), { textContent: display(key, this.mac) }));
+      tr.append(keyCell, Object.assign(document.createElement("td"), { textContent: label }));
+      return tr;
+    };
+    const section = (title: string, rows: HTMLElement[]): HTMLElement[] => {
+      const table = document.createElement("table");
+      table.append(...rows);
+      return [Object.assign(document.createElement("h3"), { textContent: title }), table];
+    };
+    const all = shortcuts();
+    const of = (scope: Scope) => all.filter((s) => s.scope === scope).map((s) => row(s.keys, s.label));
+    this.help.replaceChildren(
+      Object.assign(document.createElement("h2"), { textContent: "Keyboard shortcuts" }),
+      ...section("Anywhere", of("global")),
+      ...section("In a cell", of("cell")),
+      ...section("Editor", editorShortcuts().map((s) => row(s.keys, s.label))),
+      ...section("Command mode (Esc in the editor)", of("command")),
+    );
+    this.help.showModal();
   }
 
   input(cell: Cell, data: Uint8Array): void {

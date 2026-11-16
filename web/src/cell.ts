@@ -6,6 +6,8 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { HighlightStyle, StreamLanguage, bracketMatching, syntaxHighlighting } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { tags } from "@lezer/highlight";
+import { search, searchKeymap } from "@codemirror/search";
+import { display, isMac } from "./shortcuts.ts";
 import { decodeBase64, type CellView, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 import { TerminalOutput, TextOutput } from "./output.ts";
 import { WidgetPanel, type SetValue } from "./widgets.ts";
@@ -30,6 +32,10 @@ const editorTheme = EditorView.theme({
   ".cm-activeLine": { background: "color-mix(in srgb, var(--surfaceAlt) 60%, transparent)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
   "& .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { background: "var(--selection)" },
+  ".cm-panels": { background: "var(--surfaceAlt)", color: "var(--text)", borderColor: "var(--border)" },
+  ".cm-textfield": { background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)" },
+  ".cm-button": { backgroundImage: "none", background: "var(--surfaceAlt)", color: "var(--text)", border: "1px solid var(--border)" },
+  ".cm-searchMatch": { background: "color-mix(in srgb, var(--warning) 30%, transparent)" },
   ".cm-widget-line": { background: "color-mix(in srgb, var(--accent) 10%, transparent)" },
 });
 
@@ -116,6 +122,8 @@ export class Cell {
   constructor(view: CellView, private readonly host: CellHost, values: Record<string, string>) {
     this.view = view;
     this.root.className = "cell";
+    // Command mode focuses the cell itself.
+    this.root.tabIndex = -1;
 
     const head = document.createElement("div");
     head.className = "cell-head";
@@ -125,7 +133,7 @@ export class Cell {
     this.marker.value = view.marker.replace(/\r?\n$/, "");
     this.marker.addEventListener("input", () => host.changed());
     this.status.className = "status";
-    this.runButton = button("▶", "Run (Shift+Enter)", () => host.run(this), "btn run");
+    this.runButton = button("▶", `Run (${display("Mod-Enter", isMac(navigator.platform))})`, () => host.run(this), "btn run");
     const tools = document.createElement("div");
     tools.className = "cell-tools";
     tools.append(
@@ -158,12 +166,12 @@ export class Cell {
           StreamLanguage.define(shell),
           syntaxHighlighting(highlight),
           widgetLines,
+          search({ top: true }),
           EditorView.lineWrapping,
           keymap.of([
-            { key: "Shift-Enter", run: () => (host.run(this), true) },
-            { key: "Mod-Enter", run: () => (host.run(this), true) },
-            { key: "Mod-s", run: () => (host.save(), true), preventDefault: true },
+            // Run, save and cell keys are in shortcuts.ts.
             indentWithTab,
+            ...searchKeymap,
             ...defaultKeymap,
             ...historyKeymap,
           ]),
@@ -295,6 +303,30 @@ export class Cell {
 
   focus(): void {
     this.editor.focus();
+    this.root.scrollIntoView({ block: "nearest" });
+  }
+
+  // select enters command mode on this cell.
+  select(): void {
+    this.root.focus();
+    this.root.scrollIntoView({ block: "nearest" });
+  }
+
+  isEmpty(): boolean {
+    return this.editor.state.doc.length === 0;
+  }
+
+  inEditor(node: Element | null): boolean {
+    return node !== null && this.editor.dom.contains(node);
+  }
+
+  // splitAtCursor removes the text after the cursor and returns it.
+  splitAtCursor(): string {
+    const text = this.editor.state.doc.toString();
+    const head = this.editor.state.selection.main.head;
+    const after = text.slice(head).replace(/^[ \t]*\n/, "");
+    this.setBody(text.slice(0, head).replace(/\s*$/, "\n"));
+    return after;
   }
 
   dispose(): void {

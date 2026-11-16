@@ -187,6 +187,32 @@ try {
   step("ok: save echo kept widget and chip nodes");
 
   await screenshot("widgets");
+
+  // Marimo shortcuts. Mod is Cmd on macOS, Ctrl elsewhere.
+  const mac = (await cdp.send("Runtime.evaluate", { expression: "/Mac/.test(navigator.platform)" }, sessionId)).result.value;
+  const MOD = mac ? 4 : 2;
+  const SHIFT = 8;
+  const press = async (key, code, modifiers = 0) => {
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await cdp.send("Input.dispatchKeyEvent", { type, key, code, modifiers }, sessionId);
+    }
+  };
+  const count = async () => (await cdp.send("Runtime.evaluate", { expression: "document.querySelectorAll('.cell').length" }, sessionId)).result.value;
+  const cells = await count();
+  await cdp.send("Runtime.evaluate", { expression: `document.querySelector(".cell .cm-content").focus()` }, sessionId);
+  await press("P", "KeyP", MOD | SHIFT);
+  await waitFor(cdp, sessionId, `document.querySelectorAll(".cell").length === ${cells + 1} && document.activeElement.closest(".cell") === document.querySelectorAll(".cell")[1]`, "Mod-Shift-p added a cell below and focused it");
+  await press("Escape", "Escape");
+  await waitFor(cdp, sessionId, `document.activeElement === document.querySelectorAll(".cell")[1]`, "Escape entered command mode");
+  await press("x", "KeyX");
+  await waitFor(cdp, sessionId, `document.querySelectorAll(".cell").length === ${cells}`, "x cut the cell");
+  await press("v", "KeyV");
+  await waitFor(cdp, sessionId, `document.querySelectorAll(".cell").length === ${cells + 1}`, "v pasted the cell");
+  await press("Backspace", "Backspace", SHIFT);
+  await waitFor(cdp, sessionId, `document.querySelectorAll(".cell").length === ${cells}`, "Shift-Backspace deleted the cell in command mode");
+  await press("H", "KeyH", MOD | SHIFT);
+  await waitFor(cdp, sessionId, `document.getElementById("help").open && document.querySelectorAll("#help kbd").length > 0`, "Mod-Shift-h opened the shortcut help");
+  await screenshot("shortcuts");
   step("passed");
 } catch (error) {
   console.error(`e2e: FAILED: ${error.message}`);
