@@ -27,7 +27,7 @@ func TestSavedScriptRuns(t *testing.T) {
 	const devops = "devops"
 
 	cells := []notebook.Cell{
-		{Body: "#!/usr/bin/env bash\n"},
+		{Body: shebang},
 		{Marker: setupMarker, Body: "set -u\n"},
 		{Marker: "# %% cell: who\n", Body: "# @option ROLE options=" + devops + ",vendor default=" + devops + "\nSTEP=who\n"},
 		{Marker: "# %% cell: ops if [[ $ROLE == " + devops + " ]]\n", Body: "STEP=\"$STEP,ops\"\n"},

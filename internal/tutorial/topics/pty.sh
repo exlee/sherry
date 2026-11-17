@@ -5,6 +5,11 @@
 # type. Terminal cells never rerun on their own; they turn "stale" when an
 # input changes.
 
+# %% sherry run %%
+# run queues a cell; the sherry runners at the end run the queue.
+__sherry_order=()
+run() { __sherry_order+=("$@"); }
+
 # %% cell config:
 cell_config() {
 # @text GREETING default="hi from the notebook"
@@ -29,12 +34,20 @@ top
 # %% cellend monitor: inputs= outputs=
 
 # %% main:
+[ -n "${GREETING+set}" ] || GREETING='hi from the notebook'
+export GREETING
+run config
+run shell
+run monitor
+
+# %% sherry runners %%
 declare -A CELL=() 2>/dev/null || true
 __sherry_last=
 __sherry_queue=()
 __sherry_try() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_v __sherry_out __sherry_rc
+  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_v __sherry_out __sherry_rc
   __sherry_meta "$1" || { printf 'sherry: no cell %s\n' "$1" >&2; return 1; }
+  [[ -z $__sherry_pre ]] || eval "$__sherry_pre"
   for __sherry_v in $__sherry_in; do
     [[ -n ${!__sherry_v+set} ]] || { __sherry_wait=1; return 0; }
   done
@@ -48,7 +61,7 @@ __sherry_try() {
   [[ -z $__sherry_key || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$__sherry_key]=$__sherry_last
   return "$__sherry_rc"
 }
-run() {
+__sherry_run() {
   local __sherry_rc __sherry_more=1 __sherry_n
   __sherry_wait=
   __sherry_try "$1"; __sherry_rc=$?
@@ -66,7 +79,7 @@ run() {
   return "$__sherry_rc"
 }
 __sherry_end() {
-  local __sherry_n __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_v __sherry_miss
+  local __sherry_n __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_v __sherry_miss
   [[ ${#__sherry_queue[@]} -gt 0 ]] || return 0
   for __sherry_n in "${__sherry_queue[@]}"; do
     __sherry_meta "$__sherry_n"
@@ -76,17 +89,17 @@ __sherry_end() {
   done
   return 1
 }
+__sherry_main() {
+  local __sherry_n
+  for __sherry_n in ${__sherry_order[@]+"${__sherry_order[@]}"}; do __sherry_run "$__sherry_n"; done
+  __sherry_end
+}
 __sherry_meta() {
   case $1 in
-    config) __sherry_fn=cell_config __sherry_key=config __sherry_kind=cell __sherry_in='' __sherry_cond='' ;;
-    shell) __sherry_fn=cell_shell __sherry_key=shell __sherry_kind=pty __sherry_in=GREETING __sherry_cond='' ;;
-    monitor) __sherry_fn=cell_monitor __sherry_key=monitor __sherry_kind=pty __sherry_in='' __sherry_cond='' ;;
+    config) __sherry_fn=cell_config __sherry_key=config __sherry_kind=cell __sherry_in='' __sherry_cond='' __sherry_pre='' ;;
+    shell) __sherry_fn=cell_shell __sherry_key=shell __sherry_kind=pty __sherry_in=GREETING __sherry_cond='' __sherry_pre='' ;;
+    monitor) __sherry_fn=cell_monitor __sherry_key=monitor __sherry_kind=pty __sherry_in='' __sherry_cond='' __sherry_pre='' ;;
     *) return 1 ;;
   esac
 }
-[ -n "${GREETING+set}" ] || GREETING='hi from the notebook'
-export GREETING
-run config
-run shell
-run monitor
-__sherry_end
+__sherry_main

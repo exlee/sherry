@@ -12,6 +12,9 @@ import (
 	"axk.sh/sherry/internal/shellast"
 )
 
+// shebang is the first line of a script.
+const shebang = "#!/usr/bin/env bash\n"
+
 func bodyGen() *rapid.Generator[string] {
 	return rapid.Custom(func(t *rapid.T) string {
 		lines := rapid.SliceOfN(rapid.SampledFrom([]string{
@@ -50,7 +53,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		var cells []notebook.Cell
 
-		if preamble := rapid.SampledFrom([]string{"", "#!/usr/bin/env bash\n", "#!/bin/bash\nset -u\n"}).Draw(t, "preamble"); preamble != "" {
+		if preamble := rapid.SampledFrom([]string{"", shebang, "#!/bin/bash\nset -u\n"}).Draw(t, "preamble"); preamble != "" {
 			cells = append(cells, notebook.Cell{Body: preamble})
 		}
 
@@ -166,6 +169,59 @@ func TestCellEndListsIO(t *testing.T) {
 
 		if !slices.Equal(ends[0].Inputs, notebook.Inputs(analysis)) || !slices.Equal(ends[0].Outputs, wantOut) {
 			t.Fatalf("cellend %+v, want inputs %q outputs %q\n%s", ends[0], notebook.Inputs(analysis), wantOut, src)
+		}
+	})
+}
+
+// TestSherryCodeIsFencedOff checks that the saved script keeps the sherry
+// helpers in the runners block at the end, that the only other sherry code
+// is the start block, and that Load drops both blocks.
+func TestSherryCodeIsFencedOff(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		var cells []notebook.Cell
+
+		if rapid.Bool().Draw(t, "shebang") {
+			cells = append(cells, notebook.Cell{Body: shebang})
+		}
+
+		for range rapid.IntRange(0, 4).Draw(t, "count") {
+			cells = append(cells, notebook.Cell{Marker: markerGen().Draw(t, "marker"), Body: bodyGen().Draw(t, "body")})
+		}
+
+		src, err := notebook.Save(cells)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		raw := notebook.Parse(src)
+		if last := raw[len(raw)-1]; !notebook.IsRunners(last.Marker) {
+			t.Fatalf("last block %q, want the runners block\n%s", last.Marker, src)
+		}
+
+		starts := 0
+
+		for _, cell := range raw[:len(raw)-1] {
+			if notebook.IsStart(cell.Marker) {
+				starts++
+
+				continue
+			}
+
+			if strings.Contains(cell.Body, notebook.HelperPrefix) {
+				t.Fatalf("block %q holds sherry helpers\n%s", cell.Marker, src)
+			}
+		}
+
+		if starts != 1 {
+			t.Fatalf("%d start blocks, want 1\n%s", starts, src)
+		}
+
+		for _, cell := range notebook.Load(src) {
+			if notebook.IsStart(cell.Marker) || notebook.IsRunners(cell.Marker) {
+				t.Fatalf("Load kept %q", cell.Marker)
+			}
 		}
 	})
 }

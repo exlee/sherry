@@ -14,7 +14,9 @@ import (
 
 // On disk, every cell with a marker except setup cells is a bash function
 // followed by a cellend marker with the inputs and outputs of the cell. A
-// generated main block at the end runs the cells in file order with run.
+// generated main block lists the cells in file order with run, which the
+// start block defines to only queue the cell. The runners block at the end
+// holds every sherry helper and runs the queue.
 // The file then runs as a plain script: conditions decide which cells run,
 // and the cells share one shell, so variables flow from cell to cell.
 //
@@ -27,8 +29,11 @@ import (
 //	# %% main:
 //	run deploy
 //
-// Load removes the wrappers, the cellend markers and the main block; Save
-// writes them again.
+//	# %% sherry runners %%
+//	...
+//
+// Load removes the wrappers, the cellend markers, the main block and both
+// sherry blocks; Save writes them again.
 
 // MainMarker opens the generated main block.
 const MainMarker = MarkerPrefix + " main:"
@@ -45,8 +50,24 @@ const (
 // FuncPrefix starts the function name of every cell.
 const FuncPrefix = "cell_"
 
-// RunFunc is the main block function that runs a cell by name.
+// RunFunc queues a cell by name. The main block calls it; the runners
+// block at the end runs the queued cells.
 const RunFunc = "run"
+
+// HelperPrefix starts the names of the sherry helpers in the saved script.
+const HelperPrefix = "__sherry_"
+
+// StartMarker opens the block at the start of the saved script that defines
+// RunFunc. RunnersMarker opens the block at the end with the sherry helpers.
+const (
+	StartMarker   = MarkerPrefix + " sherry run %%"
+	RunnersMarker = MarkerPrefix + " sherry runners %%"
+)
+
+// startBody defines RunFunc, which only queues the cell, because the
+// helpers that run it are defined at the end.
+const startBody = "# run queues a cell; the sherry runners at the end run the queue.\n" +
+	orderVar + "=()\n" + RunFunc + "() { " + orderVar + "+=(\"$@\"); }\n"
 
 // lastName is $_, which sherry sets to the stdout of the previous cell.
 const lastName = "_"
@@ -55,34 +76,40 @@ const lastName = "_"
 // tryFunc for one cell; tryFunc runs a cell or sets waitVar; endFunc
 // reports the cells that still wait.
 const (
-	lastVar  = "__sherry_last"
-	waitVar  = "__sherry_wait"
-	queueVar = "__sherry_queue"
-	metaFunc = "__sherry_meta"
-	tryFunc  = "__sherry_try"
-	endFunc  = "__sherry_end"
+	lastVar  = HelperPrefix + "last"
+	waitVar  = HelperPrefix + "wait"
+	queueVar = HelperPrefix + "queue"
+	orderVar = HelperPrefix + "order"
+	metaFunc = HelperPrefix + "meta"
+	tryFunc  = HelperPrefix + "try"
+	runFunc  = HelperPrefix + "run"
+	endFunc  = HelperPrefix + "end"
+	mainFunc = HelperPrefix + "main"
 )
 
-// mainPrelude starts the main block.
+// runnersPrelude starts the runners block.
 //
-// RunFunc runs a cell when every input is set and its condition passes. It
+// runFunc runs a cell when every input is set and its condition passes. It
 // sets $_ to the stdout of the previous cell, tees the stdout of the cell to
 // a file and stores the stdout in CELL[name], as sherry does. A cell with
 // an unset input goes to the queue; after every cell that ran, the queue is
 // retried until no queued cell can run. A failed condition clears $_. A PTY
 // cell runs without capture, so its stdout stays a terminal. A cell without
 // a name sets only $_. Bash 3 has no associative arrays, so there only $_
-// works. The process substitution keeps the cell in the main shell, so the
+// works. A widget default with an expression is set right before the
+// cell, from __sherry_pre. The process substitution keeps the cell in the main shell, so the
 // variables of the cell stay set. The helpers keep their state in __sherry_
 // names, because a cell function sees the locals of its caller.
 //
 //nolint:dupword // Bash closes an if with fi and a loop with done.
-const mainPrelude = `declare -A CELL=() 2>/dev/null || true
+const runnersPrelude = `declare -A CELL=() 2>/dev/null || true
 ` + lastVar + `=
 ` + queueVar + `=()
 ` + tryFunc + `() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_v __sherry_out __sherry_rc
+  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre=
+  local __sherry_v __sherry_out __sherry_rc
   ` + metaFunc + ` "$1" || { printf 'sherry: no cell %s\n' "$1" >&2; return 1; }
+  [[ -z $__sherry_pre ]] || eval "$__sherry_pre"
   for __sherry_v in $__sherry_in; do
     [[ -n ${!__sherry_v+set} ]] || { ` + waitVar + `=1; return 0; }
   done
@@ -96,7 +123,7 @@ const mainPrelude = `declare -A CELL=() 2>/dev/null || true
   [[ -z $__sherry_key || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$__sherry_key]=$` + lastVar + `
   return "$__sherry_rc"
 }
-` + RunFunc + `() {
+` + runFunc + `() {
   local __sherry_rc __sherry_more=1 __sherry_n
   ` + waitVar + `=
   ` + tryFunc + ` "$1"; __sherry_rc=$?
@@ -114,7 +141,8 @@ const mainPrelude = `declare -A CELL=() 2>/dev/null || true
   return "$__sherry_rc"
 }
 ` + endFunc + `() {
-  local __sherry_n __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_v __sherry_miss
+  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre=
+  local __sherry_n __sherry_v __sherry_miss
   [[ ${#` + queueVar + `[@]} -gt 0 ]] || return 0
   for __sherry_n in "${` + queueVar + `[@]}"; do
     ` + metaFunc + ` "$__sherry_n"
@@ -123,6 +151,11 @@ const mainPrelude = `declare -A CELL=() 2>/dev/null || true
     printf 'sherry: cell %s waits for%s\n' "$__sherry_n" "$__sherry_miss" >&2
   done
   return 1
+}
+` + mainFunc + `() {
+  local __sherry_n
+  for __sherry_n in ${` + orderVar + `[@]+"${` + orderVar + `[@]}"}; do ` + runFunc + ` "$__sherry_n"; done
+  ` + endFunc + `
 }
 `
 
@@ -137,6 +170,16 @@ var (
 // IsMain reports whether marker opens the generated main block.
 func IsMain(marker string) bool {
 	return strings.TrimRight(marker, "\r\n") == MainMarker
+}
+
+// IsStart reports whether marker opens the start block.
+func IsStart(marker string) bool {
+	return strings.TrimRight(marker, "\r\n") == StartMarker
+}
+
+// IsRunners reports whether marker opens the runners block.
+func IsRunners(marker string) bool {
+	return strings.TrimRight(marker, "\r\n") == RunnersMarker
 }
 
 // End is the parsed cellend marker.
@@ -232,7 +275,7 @@ func Load(src string) []Cell {
 	cells := make([]Cell, 0, len(raw))
 
 	for _, cell := range raw {
-		if IsMain(cell.Marker) {
+		if IsMain(cell.Marker) || IsStart(cell.Marker) || IsRunners(cell.Marker) {
 			continue
 		}
 
@@ -327,9 +370,9 @@ func SaveOutputs(cells []Cell, runs map[int][]string) (string, error) {
 			return "", err
 		}
 
-		calls.WriteString(late)
-
 		if !wrapped(cell.Marker) {
+			widgets.WriteString(late)
+
 			if header, err := ParseMarker(cell.Marker); err == nil && cell.Marker != "" && !IsMain(cell.Marker) {
 				if marker, err := FormatMarker(header); err == nil {
 					cell.Marker = marker
@@ -343,7 +386,7 @@ func SaveOutputs(cells []Cell, runs map[int][]string) (string, error) {
 
 		outputs, ran := runs[index]
 
-		wrappedCell, meta, call, err := wrapCell(cell, index, outputs, ran, funcs, ids)
+		wrappedCell, meta, call, err := wrapCell(cell, index, outputs, ran, late, funcs, ids)
 		if err != nil {
 			return "", err
 		}
@@ -354,11 +397,20 @@ func SaveOutputs(cells []Cell, runs map[int][]string) (string, error) {
 		calls.WriteString(call)
 	}
 
-	main := mainPrelude +
-		metaFunc + "() {\n  case $1 in\n" + metas.String() + "    *) return 1 ;;\n  esac\n}\n" +
-		widgets.String() + calls.String() + endFunc + "\n"
+	start := 0
+	if len(out) > 0 && out[0].Marker == "" {
+		start = 1
+	}
 
-	out = append(out, Cell{Marker: MainMarker + "\n", Body: main})
+	out = slices.Insert(out, start, Cell{Marker: StartMarker + "\n", Body: startBody})
+
+	runners := runnersPrelude +
+		metaFunc + "() {\n  case $1 in\n" + metas.String() + "    *) return 1 ;;\n  esac\n}\n" + mainFunc + "\n"
+
+	out = append(out,
+		Cell{Marker: MainMarker + "\n", Body: widgets.String() + calls.String()},
+		Cell{Marker: RunnersMarker + "\n", Body: runners},
+	)
 
 	return Format(Spaced(out)), nil
 }
@@ -366,9 +418,9 @@ func SaveOutputs(cells []Cell, runs map[int][]string) (string, error) {
 // wrapCell returns the on-disk form of a cell that runs as a function: the
 // function and the cellend marker, the case branch of metaFunc and the run
 // line of the main block. outputs replace the outputs from the analysis
-// when ran is set.
+// when ran is set. pre sets the widget defaults with expressions.
 func wrapCell(
-	cell Cell, index int, outputs []string, ran bool, funcs, ids map[string]bool,
+	cell Cell, index int, outputs []string, ran bool, pre string, funcs, ids map[string]bool,
 ) (Cell, string, string, error) {
 	header, _ := ParseMarker(cell.Marker)
 
@@ -404,7 +456,7 @@ func wrapCell(
 		return Cell{}, "", "", err
 	}
 
-	meta, err := metaCase(id, name, header, inputs)
+	meta, err := metaCase(id, name, header, inputs, pre)
 	if err != nil {
 		return Cell{}, "", "", err
 	}
@@ -467,8 +519,8 @@ func widgetDefaults(body string, seen map[string]bool, widgets *strings.Builder)
 }
 
 // metaCase writes the case branch of metaFunc for one cell.
-func metaCase(id, fn string, header Header, inputs []string) (string, error) {
-	values := []string{id, header.Name, string(header.Kind), strings.Join(inputs, " "), header.Cond}
+func metaCase(id, fn string, header Header, inputs []string, pre string) (string, error) {
+	values := []string{id, header.Name, string(header.Kind), strings.Join(inputs, " "), header.Cond, pre}
 	quoted := make([]string, len(values))
 
 	for i, value := range values {
@@ -485,7 +537,7 @@ func metaCase(id, fn string, header Header, inputs []string) (string, error) {
 	}
 
 	return "    " + quoted[0] + ") __sherry_fn=" + fn + " __sherry_key=" + quoted[1] + " __sherry_kind=" + quoted[2] +
-		" __sherry_in=" + quoted[3] + " __sherry_cond=" + quoted[4] + " ;;\n", nil
+		" __sherry_in=" + quoted[3] + " __sherry_cond=" + quoted[4] + " __sherry_pre=" + quoted[5] + " ;;\n", nil
 }
 
 // scriptDefault returns the shell word that sets the default of widget in

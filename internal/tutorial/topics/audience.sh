@@ -4,6 +4,11 @@
 # Send one notebook to several people. Each reader picks a role in the first
 # cell and sees only the parts for that role. Try `sherry play` on a copy.
 
+# %% sherry run %%
+# run queues a cell; the sherry runners at the end run the queue.
+__sherry_order=()
+run() { __sherry_order+=("$@"); }
+
 # %% cell who:
 cell_who() {
 # @option ROLE options=devops,vendor-admin,everyone default=everyone label="I am"
@@ -45,12 +50,22 @@ echo "Done. Hidden cells set nothing: NAMESPACE=${NAMESPACE:-unset}"
 # %% cellend 'done': inputs= outputs=
 
 # %% main:
+[ -n "${ROLE+set}" ] || ROLE=everyone
+export ROLE
+run who
+run cluster
+run vendor
+run env-only
+run 'done'
+
+# %% sherry runners %%
 declare -A CELL=() 2>/dev/null || true
 __sherry_last=
 __sherry_queue=()
 __sherry_try() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_v __sherry_out __sherry_rc
+  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_v __sherry_out __sherry_rc
   __sherry_meta "$1" || { printf 'sherry: no cell %s\n' "$1" >&2; return 1; }
+  [[ -z $__sherry_pre ]] || eval "$__sherry_pre"
   for __sherry_v in $__sherry_in; do
     [[ -n ${!__sherry_v+set} ]] || { __sherry_wait=1; return 0; }
   done
@@ -64,7 +79,7 @@ __sherry_try() {
   [[ -z $__sherry_key || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$__sherry_key]=$__sherry_last
   return "$__sherry_rc"
 }
-run() {
+__sherry_run() {
   local __sherry_rc __sherry_more=1 __sherry_n
   __sherry_wait=
   __sherry_try "$1"; __sherry_rc=$?
@@ -82,7 +97,7 @@ run() {
   return "$__sherry_rc"
 }
 __sherry_end() {
-  local __sherry_n __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_v __sherry_miss
+  local __sherry_n __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_v __sherry_miss
   [[ ${#__sherry_queue[@]} -gt 0 ]] || return 0
   for __sherry_n in "${__sherry_queue[@]}"; do
     __sherry_meta "$__sherry_n"
@@ -92,21 +107,19 @@ __sherry_end() {
   done
   return 1
 }
+__sherry_main() {
+  local __sherry_n
+  for __sherry_n in ${__sherry_order[@]+"${__sherry_order[@]}"}; do __sherry_run "$__sherry_n"; done
+  __sherry_end
+}
 __sherry_meta() {
   case $1 in
-    who) __sherry_fn=cell_who __sherry_key=who __sherry_kind=cell __sherry_in='' __sherry_cond='' ;;
-    cluster) __sherry_fn=cell_cluster __sherry_key=cluster __sherry_kind=cell __sherry_in='' __sherry_cond='[[ $ROLE == devops || $ROLE == everyone ]]' ;;
-    vendor) __sherry_fn=cell_vendor __sherry_key=vendor __sherry_kind=cell __sherry_in='' __sherry_cond='[[ $ROLE == vendor-admin || $ROLE == everyone ]]' ;;
-    env-only) __sherry_fn=cell_env_only __sherry_key=env-only __sherry_kind=cell __sherry_in='' __sherry_cond='[[ -n ${SHERRY_DEBUG:-} ]]' ;;
-    'done') __sherry_fn=cell_done __sherry_key='done' __sherry_kind=cell __sherry_in='' __sherry_cond='' ;;
+    who) __sherry_fn=cell_who __sherry_key=who __sherry_kind=cell __sherry_in='' __sherry_cond='' __sherry_pre='' ;;
+    cluster) __sherry_fn=cell_cluster __sherry_key=cluster __sherry_kind=cell __sherry_in='' __sherry_cond='[[ $ROLE == devops || $ROLE == everyone ]]' __sherry_pre='' ;;
+    vendor) __sherry_fn=cell_vendor __sherry_key=vendor __sherry_kind=cell __sherry_in='' __sherry_cond='[[ $ROLE == vendor-admin || $ROLE == everyone ]]' __sherry_pre='' ;;
+    env-only) __sherry_fn=cell_env_only __sherry_key=env-only __sherry_kind=cell __sherry_in='' __sherry_cond='[[ -n ${SHERRY_DEBUG:-} ]]' __sherry_pre='' ;;
+    'done') __sherry_fn=cell_done __sherry_key='done' __sherry_kind=cell __sherry_in='' __sherry_cond='' __sherry_pre='' ;;
     *) return 1 ;;
   esac
 }
-[ -n "${ROLE+set}" ] || ROLE=everyone
-export ROLE
-run who
-run cluster
-run vendor
-run env-only
-run 'done'
-__sherry_end
+__sherry_main

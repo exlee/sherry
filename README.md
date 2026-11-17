@@ -23,13 +23,23 @@ only itself and the cells that depend on it; the other cells run.
 
 The file stays a plain bash script that `bash file.sh` runs. Comment lines
 mark cells and widgets. On save, sherry wraps every cell except setup cells
-in a function, closes it with a `# %% cellend` marker and writes a
-`# %% main:` block at the end. The block sets the widget defaults that the
-environment does not set, then runs the cells in order with `run NAME`. A
-cell with a condition runs only when the condition succeeds. The cells share one shell, so variables flow from cell to cell, and
-`$_` and `${CELL[name]}` hold the stdout of earlier cells.
+in a function and closes it with a `# %% cellend` marker. Near the end it
+writes a `# %% main:` block, which sets the widget defaults that the
+environment does not set and lists the cells in order with `run NAME`. The
+sherry code stays out of the way: a short `# %% sherry run %%` block at the
+start defines `run`, which only queues the cell, and the
+`# %% sherry runners %%` block at the end holds the helpers and runs the
+queue. A cell with a condition runs only when the condition succeeds. The
+cells share one shell, so variables flow from cell to cell, and `$_` and
+`${CELL[name]}` hold the stdout of earlier cells.
 
 ```bash
+#!/usr/bin/env bash
+# %% sherry run %%
+# run queues a cell; the sherry runners at the end run the queue.
+__sherry_order=()
+run() { __sherry_order+=("$@"); }
+
 # %% setup:
 set -o pipefail
 
@@ -49,18 +59,19 @@ sherry ui form target=https://duckduckgo.com/ q="$QUERY"
 # %% cellend show: inputs=QUERY,RESULTS outputs=
 
 # %% main:
-run() { ...; }              # generated, see below
 [ -n "${COUNT+set}" ] || COUNT=10
 export COUNT
 [ -n "${QUERY+set}" ] || QUERY=golang
 export QUERY
 run fetch
 run show
-__sherry_end                # reports the cells that still wait
+
+# %% sherry runners %%
+...                         # helpers, then the queue runs
 ```
 
 The editor shows the cell bodies without the function lines, and sherry
-rewrites the main block on every save. Files without the functions still
+rewrites the main block and both sherry blocks on every save. Files without the functions still
 load, and so do markers in the old form (`# %% cell: NAME if COND`); the
 next save converts them. The function name is `cell_` and
 the cell name, with other characters than letters, digits and `_` replaced
@@ -76,12 +87,13 @@ fallback (see Reactivity). Outputs come from the last run in sherry when the
 cell ran, and else from the analysis: the variables that the cell assigns
 and the functions that it defines.
 
-`run NAME` checks the inputs of the cell. When an input is unset, the cell
+The runners take the queued cells in order. A cell runs once its inputs are set. When an input is unset, the cell
 waits in a queue. After every cell that runs, the queued cells whose inputs
-are now set run, until none can. Then `run` checks the condition, sets
-`$_`, runs the cell and stores its stdout in `CELL[NAME]`. The last line of
-the main block prints each cell that still waits, with the unset inputs, and
-the script exits with status 1. A cell without a name runs as `run INDEX`.
+are now set run, until none can. Before the body, the runners set the
+widget defaults that read variables, check the condition, set `$_`, and
+after it store the stdout in `CELL[NAME]`. At the end, the runners print
+each cell that still waits, with the unset inputs, and the script exits
+with status 1. A cell without a name runs as `run INDEX`.
 
 ## Cells
 
@@ -104,7 +116,7 @@ cells and hidden cells have no entry. A change in the stdout of a cell
 reruns the later cells that read `CELL`. `CELL` is an associative array,
 so it needs bash 4 or later (`--bash`).
 
-`$_` and `CELL` also work in a plain `bash file.sh` run, through `run`. A
+`$_` and `CELL` also work in a plain `bash file.sh` run, through the runners. A
 PTY cell runs without capture, so its stdout stays a terminal and it leaves
 no entry. With bash 3, only `$_` works.
 
@@ -123,7 +135,7 @@ cells without tags always show. The selection is in the URL hash, for
 example `#tags=devops`, so a link can carry it.
 
 `if=` holds a bash condition that runs to the end of the marker line, so it
-needs no quotes. `run` checks the same condition when the file runs as a
+needs no quotes. The runners check the same condition when the file runs as a
 script. A quoted `if=` stays part of a value. Setup cells take no
 condition.
 
