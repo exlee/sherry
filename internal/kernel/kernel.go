@@ -35,7 +35,7 @@ const (
 	StatusFailed    Status = "failed"
 	StatusStale     Status = "stale"
 	StatusCancelled Status = "cancelled"
-	// StatusHidden marks a cell whose show test failed. Its body did not run
+	// StatusHidden marks a cell whose condition failed. Its body did not run
 	// and it has no outputs.
 	StatusHidden Status = "hidden"
 )
@@ -193,9 +193,9 @@ type cell struct {
 	stdout   string
 	logBytes int
 	run      *activeRun
-	// show is the analysis of the show test; its inputs rerun the cell.
-	show shellast.Analysis
-	// hidden is set while the last show test failed.
+	// cond is the analysis of the condition; its inputs rerun the cell.
+	cond shellast.Analysis
+	// hidden is set while the last condition failed.
 	hidden bool
 	// probes counts the visibility probes of a PTY cell; only the latest
 	// one applies.
@@ -230,11 +230,11 @@ func (c *cell) setSource(marker, body string) {
 	c.view.Header = header
 	c.view.Tags = header.Tags()
 
-	c.show = shellast.Analysis{}
-	if show := header.Show(); show != "" {
-		c.show = shellast.Analyze(show)
-		if c.show.Err != "" && c.view.HeaderError == "" {
-			c.view.HeaderError = notebook.ShowAttr + ": " + c.show.Err
+	c.cond = shellast.Analysis{}
+	if cond := header.Cond; cond != "" {
+		c.cond = shellast.Analyze(cond)
+		if c.cond.Err != "" && c.view.HeaderError == "" {
+			c.view.HeaderError = notebook.CondKeyword + ": " + c.cond.Err
 		}
 	}
 
@@ -626,8 +626,8 @@ func (k *Kernel) nodes() []Node {
 		}
 
 		nodes[index] = Node{
-			Inputs: slices.Concat(c.view.Analysis.Inputs, c.show.Inputs),
-			Calls:  slices.Concat(c.view.Analysis.Calls, c.show.Calls),
+			Inputs: slices.Concat(c.view.Analysis.Inputs, c.cond.Inputs),
+			Calls:  slices.Concat(c.view.Analysis.Calls, c.cond.Calls),
 			Auto:   c.kind() == notebook.KindCell && c.runnable(),
 		}
 	}
@@ -703,7 +703,7 @@ func (k *Kernel) propagate(from int, changed []capture.Key, everything bool) {
 	}
 }
 
-// hide drops the outputs of c after a failed show test, so later cells run
+// hide drops the outputs of c after a failed condition, so later cells run
 // as if c were not in the notebook.
 func (k *Kernel) hide(c *cell, index int) {
 	var changed []capture.Key
@@ -735,10 +735,10 @@ func (k *Kernel) hide(c *cell, index int) {
 	}
 }
 
-// probe checks the show test of an idle PTY cell, which never runs on its
+// probe checks the condition of an idle PTY cell, which never runs on its
 // own, with an empty body.
 func (k *Kernel) probe(c *cell) {
-	if c.kind() != notebook.KindPTY || c.view.Header.Show() == "" || !c.runnable() || c.run != nil {
+	if c.kind() != notebook.KindPTY || c.view.Header.Cond == "" || !c.runnable() || c.run != nil {
 		return
 	}
 
@@ -897,7 +897,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		Widgets: k.copyValues(),
 		Name:    c.view.Header.Name,
 		Body:    c.view.Body,
-		Show:    c.view.Header.Show(),
+		Cond:    c.view.Header.Cond,
 		PTY:     c.kind() == notebook.KindPTY,
 		Size:    size,
 		Restore: capture.Delta{Set: map[capture.Key]string{}},

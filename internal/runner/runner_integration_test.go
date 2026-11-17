@@ -318,10 +318,10 @@ func TestCancelPTYJob(t *testing.T) {
 	}
 }
 
-// TestShowGatesBody checks that the Show test sees widgets, env and restored
+// TestCondGatesBody checks that the condition sees widgets, env and restored
 // outputs, that the body runs exactly when the test succeeds, and that the
 // test leaves no state behind.
-func TestShowGatesBody(t *testing.T) {
+func TestCondGatesBody(t *testing.T) {
 	t.Parallel()
 
 	rapid.Check(t, func(rt *rapid.T) {
@@ -333,14 +333,14 @@ func TestShowGatesBody(t *testing.T) {
 		restored := rapid.SampledFrom(roles).Draw(rt, "restored")
 
 		first, _ := run(t, runner.Spec{Name: "first", Body: "v_prev=" + strconv.Quote(restored)})
-		show := `v_probe=1; [[ $ROLE == devops && $v_env == devops && $v_prev == devops ]]`
+		cond := `v_probe=1; [[ $ROLE == devops && $v_env == devops && $v_prev == devops ]]`
 
 		result, output := run(t, runner.Spec{
 			Name:    "gated",
 			Widgets: map[string]string{"ROLE": widget},
 			Env:     []string{"v_env=" + env},
 			Restore: first.Delta,
-			Show:    show,
+			Cond:    cond,
 			Body:    `echo ran; v_out=1`,
 		})
 
@@ -356,7 +356,7 @@ func TestShowGatesBody(t *testing.T) {
 
 		for _, key := range result.Delta.Keys() {
 			if key.Name == "v_probe" {
-				rt.Fatalf("show test leaked %s", key.Name)
+				rt.Fatalf("condition leaked %s", key.Name)
 			}
 		}
 	})

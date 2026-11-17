@@ -242,14 +242,14 @@ try {
   await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
   await waitFor(cdp, sessionId, shown(".cm-editor"), "edit page toggled back to edit");
 
-  // Tags and show conditions: a role widget hides cells in play mode, and the
+  // Tags and conditions: a role widget hides cells in play mode, and the
   // tag filter hides tagged cells and keeps the selection in the URL.
   const audienceURL = await tutorial("audience");
   await navigate(audienceURL);
   const cellBy = (name) => `[...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.includes(${JSON.stringify(`cell: ${name} `)}))`;
   const statusOf = (name, status) => `${cellBy(name)}?.dataset.status === ${JSON.stringify(status)}`;
   const visible = (name) => `${cellBy(name)}?.offsetParent !== null`;
-  await waitFor(cdp, sessionId, `${statusOf("cluster", "done")} && ${statusOf("vendor", "done")} && ${statusOf("env-only", "hidden")}`, "show conditions ran: role cells done, env-only hidden");
+  await waitFor(cdp, sessionId, `${statusOf("cluster", "done")} && ${statusOf("vendor", "done")} && ${statusOf("env-only", "hidden")}`, "conditions ran: role cells done, env-only hidden");
   await waitFor(cdp, sessionId, visible("env-only"), "edit mode keeps the hidden cell on the page");
   await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
   await waitFor(cdp, sessionId, `!${visible("env-only")} && ${visible("cluster")}`, "play mode drops the hidden cell");

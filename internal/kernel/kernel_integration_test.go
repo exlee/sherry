@@ -278,12 +278,12 @@ func TestCellMapReader(t *testing.T) {
 
 const audienceNotebook = `# %% cell: role
 # @select ROLE options=devops,vendor default=devops
-# %% cell: ops tags=devops show='[[ $ROLE == devops ]]'
+# %% cell: ops tags=devops if [[ $ROLE == devops ]]
 OPS=1
 echo ops
 # %% cell: after
 echo "ops=${OPS:-none}"
-# %% pty: shell tags=vendor show='[[ $ROLE == vendor ]]'
+# %% pty: shell tags=vendor if [[ $ROLE == vendor ]]
 bash
 `
 
@@ -310,9 +310,9 @@ func status(snap kernel.Snapshot, id string) kernel.Status {
 	return ""
 }
 
-// TestShowFollowsWidget checks that a widget change hides and shows cells,
+// TestCondFollowsWidget checks that a widget change hides and shows cells,
 // that a hidden cell passes no outputs on, and that PTY cells get probed.
-func TestShowFollowsWidget(t *testing.T) {
+func TestCondFollowsWidget(t *testing.T) {
 	t.Parallel()
 
 	k, rec := openSource(t, audienceNotebook)

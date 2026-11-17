@@ -1,6 +1,7 @@
 package notebook_test
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -314,32 +315,57 @@ func TestTagsRoundTrip(t *testing.T) {
 	})
 }
 
-// TestShowRoundTrip checks that a bash condition survives the marker and
-// that setup cells never get one.
-func TestShowRoundTrip(t *testing.T) {
+// TestCondRoundTrip checks that a bash condition after "if" survives the
+// marker next to any name, tags and type, also names and conditions that
+// hold the keyword themselves.
+func TestCondRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	rapid.Check(t, func(t *rapid.T) {
-		show := rapid.SampledFrom([]string{`[[ $ROLE == devops ]]`, `test -n "$X" && [ "$Y" != 'a b' ]`, `true`}).Draw(t, "show")
-		kind := rapid.SampledFrom(notebook.Kinds()).Draw(t, "kind")
+		kw := notebook.CondKeyword
+		cond := rapid.SampledFrom([]string{
+			`[[ $ROLE == devops || $ROLE == sre ]]`,
+			`test -n "$X" && [ "$Y" != 'a b' ]`,
+			`grep -q ` + kw + ` file`,
+			kw + ` true; then :; fi; true`,
+			`[[ $A = "x=y" ]]`,
+		}).Draw(t, "cond")
+		name := rapid.SampledFrom([]string{"", "deploy", kw, "a " + kw + " b", "x" + kw}).Draw(t, "name")
+		kind := rapid.SampledFrom([]notebook.Kind{notebook.KindCell, notebook.KindPTY}).Draw(t, "kind")
+		attrs := map[string]string{}
 
-		marker, err := notebook.FormatMarker(notebook.Header{Kind: kind, Attrs: map[string]string{notebook.ShowAttr: show}})
+		if rapid.Bool().Draw(t, "tagged") {
+			attrs[notebook.TagsAttr] = rapid.SampledFrom([]string{"devops", kw, "a," + kw}).Draw(t, "tags")
+		}
+
+		header := notebook.Header{Kind: kind, Name: name, Attrs: attrs, Cond: cond}
+
+		marker, err := notebook.FormatMarker(header)
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		parsed, err := notebook.ParseMarker(marker)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%q: %v", marker, err)
 		}
 
-		want := show
-		if kind == notebook.KindSetup {
-			want = ""
-		}
-
-		if got := parsed.Show(); got != want {
-			t.Fatalf("show %q, want %q (marker %q)", got, want, marker)
+		if parsed.Cond != cond || parsed.Name != name || parsed.Kind != kind || !maps.Equal(parsed.Attrs, attrs) {
+			t.Fatalf("%q parsed to %+v, want %+v", marker, parsed, header)
 		}
 	})
+}
+
+// TestSetupTakesNoCond checks that a condition on a setup cell is an error.
+func TestSetupTakesNoCond(t *testing.T) {
+	t.Parallel()
+
+	marker, err := notebook.FormatMarker(notebook.Header{Kind: notebook.KindSetup, Cond: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := notebook.ParseMarker(marker); !errors.Is(err, notebook.ErrSetupCond) {
+		t.Fatalf("%q: err %v, want %v", marker, err, notebook.ErrSetupCond)
+	}
 }
