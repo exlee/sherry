@@ -18,6 +18,7 @@ const RECONNECT_MAX = 1000;
 const THEME_KEY = "sherry.theme";
 const OUTLINE_KEY = "sherry.outline";
 const DEBUG_KEY = "sherry.debug";
+const SHOW_HIDDEN_KEY = "sherry.show-hidden";
 // Headings of rendered markdown output that make the outline.
 const HEADINGS = ".output-markdown :is(h1, h2, h3, h4, h5, h6)";
 // A heading counts as reached this many pixels below the header.
@@ -540,10 +541,10 @@ class App implements CellHost {
   }
 
   // startSettings wires the gear menu. Debug shows what cells read and set.
+  // Show hidden keeps cells whose condition failed in play mode.
   private startSettings(): void {
     const button = document.getElementById("settings") as HTMLButtonElement;
     const menu = document.getElementById("settings-menu") as HTMLElement;
-    const debug = document.getElementById("debug") as HTMLInputElement;
     const open = (on: boolean): void => {
       menu.hidden = !on;
       button.setAttribute("aria-expanded", String(on));
@@ -552,12 +553,8 @@ class App implements CellHost {
     document.addEventListener("click", (event) => {
       if (!menu.hidden && !(event.target as Element | null)?.closest(".settings")) open(false);
     });
-    debug.checked = storageGet(DEBUG_KEY) === "1";
-    document.documentElement.toggleAttribute("data-debug", debug.checked);
-    debug.addEventListener("change", () => {
-      document.documentElement.toggleAttribute("data-debug", debug.checked);
-      storageSet(DEBUG_KEY, debug.checked ? "1" : "0");
-    });
+    settingToggle("debug", "data-debug", DEBUG_KEY);
+    settingToggle("show-hidden", "data-show-hidden", SHOW_HIDDEN_KEY);
   }
 
   private showOutline(open: boolean, remember: boolean): void {
@@ -608,3 +605,18 @@ class App implements CellHost {
 }
 
 new App().start();
+
+// settingToggle binds a gear menu checkbox to an attribute on the root
+// element and keeps the choice in storage.
+function settingToggle(id: string, attribute: string, key: string): void {
+  const input = document.getElementById(id) as HTMLInputElement;
+  const apply = (): void => {
+    document.documentElement.toggleAttribute(attribute, input.checked);
+  };
+  input.checked = storageGet(key) === "1";
+  apply();
+  input.addEventListener("change", () => {
+    apply();
+    storageSet(key, input.checked ? "1" : "0");
+  });
+}

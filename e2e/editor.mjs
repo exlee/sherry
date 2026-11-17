@@ -284,6 +284,10 @@ try {
   await waitFor(cdp, sessionId, visible("env-only"), "edit mode keeps the hidden cell on the page");
   await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
   await waitFor(cdp, sessionId, `!${visible("env-only")} && ${visible("cluster")}`, "play mode drops the hidden cell");
+await cdp.send("Runtime.evaluate", { expression: `document.getElementById("settings").click(); document.getElementById("show-hidden").click()` }, sessionId);
+await waitFor(cdp, sessionId, visible("env-only"), "Show hidden in the gear menu keeps the hidden cell in play mode");
+await cdp.send("Runtime.evaluate", { expression: `document.getElementById("show-hidden").click(); document.body.click()` }, sessionId);
+await waitFor(cdp, sessionId, `!${visible("env-only")} && document.getElementById("settings-menu").hidden`, "Show hidden off drops the hidden cell again");
   await cdp.send("Runtime.evaluate", {
     expression: `(() => { const s = document.querySelector('.widgets select'); s.value = "vendor-admin"; s.dispatchEvent(new Event("change", { bubbles: true })); s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
   }, sessionId);

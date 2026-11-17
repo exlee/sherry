@@ -148,8 +148,8 @@ select, input, textarea {
 .cell[data-status="stale"] { border-left-color: var(--warning); }
 .cell[data-status="hidden"] { border-left-style: dashed; opacity: 0.55; }
 .cell.filtered-out,
-[data-mode="play"] .cell[data-status="hidden"],
-[data-mode="play"] .cell[data-anonymous] { display: none; }
+:root:not([data-show-hidden])[data-mode="play"] .cell[data-status="hidden"],
+[data-mode="play"] .cell[data-anonymous]:not([data-status="hidden"]) { display: none; }
 .cell[data-status="waiting"] { border-left-color: var(--warning); border-left-style: dotted; }
 .widget-unset .widget-label { color: var(--warning); }
 .cell-tags { display: inline-flex; gap: 4px; }
