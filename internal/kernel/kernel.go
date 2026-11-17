@@ -228,10 +228,11 @@ func (c *cell) name() string {
 	return c.view.ID
 }
 
-// required lists the inputs of the body and the condition that must be set
-// before the cell runs. $_ and CELL are always provided by sherry.
+// required lists the inputs of the body that must be set before the cell
+// runs. The condition reads an unset variable as empty, fails and hides the
+// cell. $_ and CELL are always provided by sherry.
 func (c *cell) required() []string {
-	names := slices.Concat(c.view.Analysis.Required, c.cond.Required)
+	names := slices.Clone(c.view.Analysis.Required)
 
 	return slices.DeleteFunc(names, func(name string) bool { return name == LastKey.Name || name == CellKey.Name })
 }

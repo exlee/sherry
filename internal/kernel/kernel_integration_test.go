@@ -414,3 +414,23 @@ func TestUnsetWidgetWaits(t *testing.T) {
 		t.Fatalf("show printed %q", got)
 	}
 }
+
+const unsetCondNotebook = `# %% cell: gated if [[ $NEVER_SET == yes ]]
+echo gated
+`
+
+// TestUnsetCondHides checks that a condition on a variable that no cell sets
+// fails and hides the cell, rather than leaving the cell waiting.
+func TestUnsetCondHides(t *testing.T) {
+	t.Parallel()
+
+	k, rec := openSource(t, unsetCondNotebook)
+	cells := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cells["gated"])
+
+	if view := statusOf(k.Snapshot(), cells["gated"]); view.Status != kernel.StatusHidden || len(view.Missing) != 0 {
+		t.Fatalf("gated: status %s, missing %v, want hidden", view.Status, view.Missing)
+	}
+}
