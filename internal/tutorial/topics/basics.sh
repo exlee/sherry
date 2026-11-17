@@ -25,6 +25,14 @@ cell_consume() {
 shout "$GREETING $TARGET"
 }
 
+# %% cell: quote
+cell_quote() {
+# ${CELL[name]} holds the stdout of an earlier cell. Rerun "produce": this
+# cell reruns when that stdout changes. A plain `bash basics.sh` run has
+# no CELL array, so this cell prints an empty quote there.
+echo "produce said: ${CELL[produce]}"
+}
+
 # %% cell: independent
 cell_independent() {
 # Reads nothing from other cells, so it never reruns on its own.
@@ -34,4 +42,5 @@ date +%H:%M:%S
 # %% main:
 cell_produce
 cell_consume
+cell_quote
 cell_independent

@@ -80,6 +80,17 @@ body runs, sherry exports the widget values, sources the setup cells and
 restores the variables and functions that earlier cells set. `$_` holds
 the stdout of the previous cell, without trailing newlines.
 
+`${CELL[name]}` holds the stdout of an earlier cell by name, also without
+trailing newlines. A cell without a name uses its ID as the key. Setup
+cells and hidden cells have no entry. A change in the stdout of a cell
+reruns the later cells that read `CELL`. `CELL` is an associative array,
+so it needs bash 4 or later (`--bash`).
+
+`$_` and `CELL` exist only inside sherry. A plain `bash file.sh` run sets
+neither, and `${CELL[fetch]}` expands to an empty string there. A cell
+that must also work as a script should read a variable that the earlier
+cell sets.
+
 ## Tags and conditions
 
 ```bash
