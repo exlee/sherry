@@ -31,6 +31,33 @@ const MainMarker = MarkerPrefix + " main:"
 // FuncPrefix starts the function name of every cell.
 const FuncPrefix = "cell_"
 
+// runCell is the main block function that runs a cell and records its
+// stdout. lastVar holds the stdout of the previous cell.
+const (
+	runCell = "__sherry_cell"
+	lastVar = "__sherry_last"
+)
+
+// mainPrelude starts the main block. runCell calls a cell function with $_
+// set to the stdout of the previous cell, tees the stdout of the cell to a
+// file and stores the stdout in CELL[name], as sherry does. A cell without
+// a name sets only $_. Bash 3 has no associative arrays, so there only $_
+// works. The process substitution keeps the cell in the main shell, so the
+// variables of the cell stay set.
+const mainPrelude = `declare -A CELL=() 2>/dev/null || true
+` + lastVar + `=
+` + runCell + `() {
+  local __sherry_out __sherry_rc
+  __sherry_out=$(mktemp) || return
+  : "$` + lastVar + `"; "$2" > >(tee "$__sherry_out"); __sherry_rc=$?
+  [[ -z ${!-} ]] || wait "$!" 2>/dev/null
+  ` + lastVar + `=$(<"$__sherry_out")
+  rm -f "$__sherry_out"
+  [[ -z $1 || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$1]=$` + lastVar + `
+  return "$__sherry_rc"
+}
+`
+
 // emptyBody keeps the function of a cell without statements valid bash.
 const emptyBody = ":\n"
 
@@ -182,16 +209,44 @@ func Save(cells []Cell) (string, error) {
 
 		out = append(out, Cell{Marker: cell.Marker, Body: name + "() {\n" + body + "}\n\n"})
 
+		call, err := mainCall(header, name)
+		if err != nil {
+			return "", err
+		}
+
+		// A hidden cell leaves no stdout, as in sherry.
 		if header.Cond != "" {
-			calls.WriteString("if " + header.Cond + "; then " + name + "; fi\n")
+			calls.WriteString("if " + header.Cond + "; then " + call + "; else " + lastVar + "=; fi\n")
 		} else {
-			calls.WriteString(name + "\n")
+			calls.WriteString(call + "\n")
 		}
 	}
 
-	out = append(out, Cell{Marker: MainMarker + "\n", Body: widgets.String() + calls.String()})
+	out = append(out, Cell{Marker: MainMarker + "\n", Body: mainPrelude + widgets.String() + calls.String()})
 
 	return Format(Spaced(out)), nil
+}
+
+// mainCall returns the main block command that runs the function name of a
+// cell. A PTY cell needs the terminal on stdout, so it runs without capture
+// and leaves no stdout.
+func mainCall(header Header, name string) (string, error) {
+	if header.Kind == KindPTY {
+		return lastVar + "=; " + name, nil
+	}
+
+	key := `""`
+
+	if header.Name != "" {
+		quoted, err := words.Quote(header.Name)
+		if err != nil {
+			return "", fmt.Errorf("cell %s name: %w", header.Name, err)
+		}
+
+		key = quoted
+	}
+
+	return runCell + " " + key + " " + name, nil
 }
 
 // scriptDefault returns the shell word that sets the default of widget in

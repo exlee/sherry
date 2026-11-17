@@ -47,12 +47,24 @@ printf 'engine,query\n%s,"%s"\n' "$ENGINE" "$QUERY" | sherry render csv
 }
 
 # %% main:
+declare -A CELL=() 2>/dev/null || true
+__sherry_last=
+__sherry_cell() {
+  local __sherry_out __sherry_rc
+  __sherry_out=$(mktemp) || return
+  : "$__sherry_last"; "$2" > >(tee "$__sherry_out"); __sherry_rc=$?
+  [[ -z ${!-} ]] || wait "$!" 2>/dev/null
+  __sherry_last=$(<"$__sherry_out")
+  rm -f "$__sherry_out"
+  [[ -z $1 || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$1]=$__sherry_last
+  return "$__sherry_rc"
+}
 [ -n "${QUERY+set}" ] || QUERY='bash notebook'
 export QUERY
 [ -n "${ENGINE+set}" ] || ENGINE=ddg
 export ENGINE
-cell_query
-cell_search_form
-cell_fetch_form
-cell_links_and_html
-cell_output_modes
+__sherry_cell query cell_query
+__sherry_cell search-form cell_search_form
+__sherry_cell fetch-form cell_fetch_form
+__sherry_cell links-and-html cell_links_and_html
+__sherry_cell output-modes cell_output_modes

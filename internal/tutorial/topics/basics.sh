@@ -28,8 +28,8 @@ shout "$GREETING $TARGET"
 # %% cell: quote
 cell_quote() {
 # ${CELL[name]} holds the stdout of an earlier cell. Rerun "produce": this
-# cell reruns when that stdout changes. A plain `bash basics.sh` run has
-# no CELL array, so this cell prints an empty quote there.
+# cell reruns when that stdout changes. A plain `bash basics.sh` run fills
+# CELL too.
 echo "produce said: ${CELL[produce]}"
 }
 
@@ -40,7 +40,19 @@ date +%H:%M:%S
 }
 
 # %% main:
-cell_produce
-cell_consume
-cell_quote
-cell_independent
+declare -A CELL=() 2>/dev/null || true
+__sherry_last=
+__sherry_cell() {
+  local __sherry_out __sherry_rc
+  __sherry_out=$(mktemp) || return
+  : "$__sherry_last"; "$2" > >(tee "$__sherry_out"); __sherry_rc=$?
+  [[ -z ${!-} ]] || wait "$!" 2>/dev/null
+  __sherry_last=$(<"$__sherry_out")
+  rm -f "$__sherry_out"
+  [[ -z $1 || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$1]=$__sherry_last
+  return "$__sherry_rc"
+}
+__sherry_cell produce cell_produce
+__sherry_cell consume cell_consume
+__sherry_cell quote cell_quote
+__sherry_cell independent cell_independent

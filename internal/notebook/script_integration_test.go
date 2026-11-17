@@ -12,7 +12,11 @@ import (
 	"pgregory.net/rapid"
 
 	"axk.sh/sherry/internal/notebook"
+	"axk.sh/sherry/internal/words"
 )
+
+// setupMarker opens a setup cell.
+const setupMarker = notebook.MarkerPrefix + " setup:\n"
 
 // TestSavedScriptRuns checks that the saved file runs as a plain bash
 // script: the widget default applies when the environment has no value,
@@ -24,7 +28,7 @@ func TestSavedScriptRuns(t *testing.T) {
 
 	cells := []notebook.Cell{
 		{Body: "#!/usr/bin/env bash\n"},
-		{Marker: "# %% setup:\n", Body: "set -u\n"},
+		{Marker: setupMarker, Body: "set -u\n"},
 		{Marker: "# %% cell: who\n", Body: "# @option ROLE options=" + devops + ",vendor default=" + devops + "\nSTEP=who\n"},
 		{Marker: "# %% cell: ops if [[ $ROLE == " + devops + " ]]\n", Body: "STEP=\"$STEP,ops\"\n"},
 		{Marker: "# %% cell: vendor if [[ $ROLE == vendor ]]\n", Body: "STEP=\"$STEP,vendor\"\n"},
@@ -108,6 +112,69 @@ func TestSavedScriptExpandsDefaults(t *testing.T) {
 
 		if got := strings.TrimSpace(string(out)); got != want {
 			rt.Fatalf("printed %q, want %q\n%s", got, want, src)
+		}
+	})
+}
+
+// TestSavedScriptCellOutputs checks that the saved script gives a cell the
+// stdout of earlier cells in ${CELL[name]} and of the previous cell in $_,
+// as sherry does, and that variables still flow between cells.
+func TestSavedScriptCellOutputs(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		lines := rapid.SliceOfN(rapid.StringMatching(`[a-z ]{0,8}`), 1, 3).Draw(rt, "lines")
+		name := rapid.StringMatching(`[a-z][a-z0-9_.-]{0,6}`).Draw(rt, "name")
+		stdout := strings.Join(lines, "\n")
+
+		quoted, err := words.Quote(stdout)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		marker := "# %% cell: " + name + "\n"
+
+		header, err := notebook.ParseMarker(marker)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		key, err := words.Quote(header.Name)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		cells := []notebook.Cell{
+			{Marker: setupMarker, Body: "set -u\n"},
+			{Marker: marker, Body: "SEEN=yes\nprintf '%s\\n' " + quoted + "\n"},
+			{Marker: "# %% cell: last\n", Body: "printf '%s\\0' \"$_\" \"${CELL[" + key + "]}\" \"$SEEN\" >&2\n"},
+		}
+
+		src, err := notebook.Save(cells)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		var stderr strings.Builder
+
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", src)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		cmd.Stderr = &stderr
+
+		out, err := cmd.Output()
+		if err != nil {
+			rt.Fatalf("bash: %v\n%s\n%s", err, stderr.String(), src)
+		}
+
+		if got, want := string(out), stdout+"\n"; got != want {
+			rt.Fatalf("stdout %q, want %q", got, want)
+		}
+
+		trimmed := strings.TrimRight(stdout, "\n")
+		want := trimmed + "\x00" + trimmed + "\x00yes\x00"
+
+		if got := stderr.String(); got != want {
+			rt.Fatalf("$_, CELL, SEEN = %q, want %q\n%s", got, want, src)
 		}
 	})
 }

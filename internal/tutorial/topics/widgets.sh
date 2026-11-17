@@ -66,6 +66,18 @@ echo "result: $AMOUNT x $FRUIT"
 }
 
 # %% main:
+declare -A CELL=() 2>/dev/null || true
+__sherry_last=
+__sherry_cell() {
+  local __sherry_out __sherry_rc
+  __sherry_out=$(mktemp) || return
+  : "$__sherry_last"; "$2" > >(tee "$__sherry_out"); __sherry_rc=$?
+  [[ -z ${!-} ]] || wait "$!" 2>/dev/null
+  __sherry_last=$(<"$__sherry_out")
+  rm -f "$__sherry_out"
+  [[ -z $1 || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$1]=$__sherry_last
+  return "$__sherry_rc"
+}
 [ -n "${COUNT+set}" ] || COUNT=5
 export COUNT
 [ -n "${SCALE+set}" ] || SCALE=1.5
@@ -86,13 +98,13 @@ export SIZE
 export TOPPINGS
 [ -n "${AMOUNT+set}" ] || AMOUNT=1
 export AMOUNT
-cell_inputs
-cell_uses_count
-cell_uses_flag
-cell_derived
-cell_uses_derived
-cell_picks
-cell_choices
+__sherry_cell inputs cell_inputs
+__sherry_cell uses-count cell_uses_count
+__sherry_cell uses-flag cell_uses_flag
+__sherry_cell derived cell_derived
+__sherry_cell uses-derived cell_uses_derived
+__sherry_cell picks cell_picks
+__sherry_cell choices cell_choices
 [ -n "${FRUIT+set}" ] || FRUIT="${FRUITS%%,*}"
 export FRUIT
-cell_pick
+__sherry_cell pick cell_pick

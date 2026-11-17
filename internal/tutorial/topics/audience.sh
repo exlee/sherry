@@ -40,10 +40,22 @@ echo "Done. Hidden cells set nothing: NAMESPACE=${NAMESPACE:-unset}"
 }
 
 # %% main:
+declare -A CELL=() 2>/dev/null || true
+__sherry_last=
+__sherry_cell() {
+  local __sherry_out __sherry_rc
+  __sherry_out=$(mktemp) || return
+  : "$__sherry_last"; "$2" > >(tee "$__sherry_out"); __sherry_rc=$?
+  [[ -z ${!-} ]] || wait "$!" 2>/dev/null
+  __sherry_last=$(<"$__sherry_out")
+  rm -f "$__sherry_out"
+  [[ -z $1 || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$1]=$__sherry_last
+  return "$__sherry_rc"
+}
 [ -n "${ROLE+set}" ] || ROLE=everyone
 export ROLE
-cell_who
-if [[ $ROLE == devops || $ROLE == everyone ]]; then cell_cluster; fi
-if [[ $ROLE == vendor-admin || $ROLE == everyone ]]; then cell_vendor; fi
-if [[ -n ${SHERRY_DEBUG:-} ]]; then cell_env_only; fi
-cell_done
+__sherry_cell who cell_who
+if [[ $ROLE == devops || $ROLE == everyone ]]; then __sherry_cell cluster cell_cluster; else __sherry_last=; fi
+if [[ $ROLE == vendor-admin || $ROLE == everyone ]]; then __sherry_cell vendor cell_vendor; else __sherry_last=; fi
+if [[ -n ${SHERRY_DEBUG:-} ]]; then __sherry_cell env-only cell_env_only; else __sherry_last=; fi
+__sherry_cell 'done' cell_done

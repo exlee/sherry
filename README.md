@@ -26,7 +26,8 @@ mark cells and widgets. On save, sherry wraps every cell except setup cells
 in a function and writes a `# %% main:` block at the end. The block sets
 the widget defaults that the environment does not set, then calls the
 cells in order. A cell with a condition runs only when the condition
-succeeds. The cells share one shell, so variables flow from cell to cell.
+succeeds. The cells share one shell, so variables flow from cell to cell, and
+`$_` and `${CELL[name]}` hold the stdout of earlier cells.
 
 ```bash
 # %% setup:
@@ -46,12 +47,14 @@ sherry ui form target=https://duckduckgo.com/ q="$QUERY"
 }
 
 # %% main:
+declare -A CELL=() 2>/dev/null || true
+__sherry_cell() { ...; }    # runs a cell, sets $_ and CELL[name]
 [ -n "${COUNT+set}" ] || COUNT=10
 export COUNT
 [ -n "${QUERY+set}" ] || QUERY=golang
 export QUERY
-cell_fetch
-if [[ -n $RESULTS ]]; then cell_show; fi
+__sherry_cell fetch cell_fetch
+if [[ -n $RESULTS ]]; then __sherry_cell show cell_show; else __sherry_last=; fi
 ```
 
 The editor shows the cell bodies without the function lines, and sherry
@@ -62,8 +65,7 @@ by `_`.
 
 Inside sherry, a cell also runs as a function call, so `declare` and
 `local` make function-local variables in both places. A plain script run
-has no `sherry` command, no `$_` from the previous cell and no `CELL`
-array; those exist only inside sherry.
+has no `sherry` command; it exists only inside sherry.
 
 ## Cells
 
@@ -86,10 +88,10 @@ cells and hidden cells have no entry. A change in the stdout of a cell
 reruns the later cells that read `CELL`. `CELL` is an associative array,
 so it needs bash 4 or later (`--bash`).
 
-`$_` and `CELL` exist only inside sherry. A plain `bash file.sh` run sets
-neither, and `${CELL[fetch]}` expands to an empty string there. A cell
-that must also work as a script should read a variable that the earlier
-cell sets.
+`$_` and `CELL` also work in a plain `bash file.sh` run. The main block
+runs each cell through a helper that tees the stdout of the cell and stores
+it. A PTY cell runs without the helper, so its stdout stays a terminal and
+it leaves no entry. With bash 3, only `$_` works.
 
 ## Tags and conditions
 
