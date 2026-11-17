@@ -77,6 +77,10 @@ var errStuck = errors.New("cells did not stop")
 // last tab closed, so that a page reload does not stop it.
 const AbandonGrace = 3 * time.Second
 
+// WatchInterval is how often sherry checks the notebook file for changes
+// made outside the editor.
+const WatchInterval = 300 * time.Millisecond
+
 // abandonedMessage is printed when the last tab closed.
 const abandonedMessage = "sherry: last tab closed; stopping"
 
@@ -424,6 +428,8 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 
 	cfg := kernel.Config{Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Emit: hub.Emit}
 	k := kernel.New(cfg, src)
+
+	go k.Watch(ctx, WatchInterval, time.After)
 
 	abs, err := filepath.Abs(path)
 	if err != nil {

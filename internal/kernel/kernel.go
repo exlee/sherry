@@ -333,6 +333,9 @@ type Kernel struct {
 	invalid map[string]string
 	// checks counts the validate runs per widget; only the latest applies.
 	checks map[string]int
+
+	// disk is the file content that the kernel last read or wrote.
+	disk string
 }
 
 // New opens the notebook source src and starts the run worker.
@@ -364,6 +367,7 @@ func New(cfg Config, src string) *Kernel {
 		queue:   map[*cell]bool{},
 		invalid: map[string]string{},
 		checks:  map[string]int{},
+		disk:    src,
 	}
 
 	for _, raw := range notebook.Load(src) {
@@ -445,48 +449,72 @@ func (k *Kernel) Save(inputs []CellInput) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	known := map[string]*cell{}
-	for _, c := range k.cells {
-		known[c.view.ID] = c
-	}
-
-	cells := make([]*cell, 0, len(inputs))
-	raw := make([]notebook.Cell, 0, len(inputs))
-
-	for _, input := range inputs {
-		c, ok := known[input.ID]
-		if ok {
-			delete(known, input.ID)
-			c.setSource(input.Marker, input.Body)
-		} else {
-			c = k.newCell(input)
-		}
-
-		cells = append(cells, c)
-		raw = append(raw, notebook.Cell{Marker: input.Marker, Body: input.Body})
-	}
-
-	for _, gone := range known {
-		delete(k.queue, gone)
-
-		if gone.run != nil {
-			gone.run.cancelled = true
-			gone.run.cancel()
-		}
-	}
-
-	k.cells = cells
-	k.refreshValues()
-
-	snap := k.snapshot()
-	k.cfg.Emit(Event{Type: EventNotebook, Notebook: &snap})
-
-	src, err := notebook.Save(raw)
+	src, err := notebook.Save(k.replace(inputs))
 	if err != nil {
 		return fmt.Errorf("save: %w", err)
 	}
 
-	return writeAtomic(k.cfg.Path, src)
+	if err := writeAtomic(k.cfg.Path, src); err != nil {
+		return err
+	}
+
+	k.disk = src
+
+	return nil
+}
+
+// Reload reads the notebook file and applies it when it differs from the
+// content the kernel last read or wrote. A cell keeps its outputs when its
+// source is unchanged, or else when it stays at the same position. The file
+// is read under the kernel lock, so a save in flight never reverts.
+func (k *Kernel) Reload() error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	if k.cfg.Path == "" {
+		return nil
+	}
+
+	data, err := os.ReadFile(k.cfg.Path)
+	if err != nil {
+		return fmt.Errorf("reload: %w", err)
+	}
+
+	src := string(data)
+	if src == k.disk {
+		return nil
+	}
+
+	k.disk = src
+	k.replace(k.match(notebook.Load(src)))
+
+	return nil
+}
+
+// Watch calls Reload each time the modification time or the size of the
+// notebook file changes, until ctx ends. It checks once per every. after is
+// the clock, normally time.After.
+func (k *Kernel) Watch(ctx context.Context, every time.Duration, after func(time.Duration) <-chan time.Time) {
+	last := stampOf(k.cfg.Path)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-after(every):
+		}
+
+		now := stampOf(k.cfg.Path)
+		if now == last || now == (stamp{}) {
+			continue
+		}
+
+		last = now
+
+		if err := k.Reload(); err != nil {
+			k.cfg.Emit(Event{Type: EventError, Error: err.Error()})
+		}
+	}
 }
 
 // Run queues a cell. A PTY cell starts at once.
@@ -622,6 +650,92 @@ func (k *Kernel) SetWidget(name, value string) error {
 	k.setValue(name, value)
 
 	return nil
+}
+
+// stamp identifies one version of a file. The zero stamp means no file.
+type stamp struct {
+	mod  int64
+	size int64
+}
+
+func stampOf(path string) stamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return stamp{}
+	}
+
+	return stamp{mod: info.ModTime().UnixNano(), size: info.Size()}
+}
+
+// match gives each cell of the file the ID of a current cell: first one
+// with the same source, then the one at the same position.
+func (k *Kernel) match(raw []notebook.Cell) []CellInput {
+	used := map[*cell]bool{}
+	inputs := make([]CellInput, len(raw))
+
+	for i, r := range raw {
+		inputs[i] = CellInput{Marker: r.Marker, Body: r.Body}
+
+		for _, c := range k.cells {
+			if !used[c] && c.view.Marker == r.Marker && c.view.Body == r.Body {
+				used[c] = true
+				inputs[i].ID = c.view.ID
+
+				break
+			}
+		}
+	}
+
+	for i := range inputs {
+		if inputs[i].ID == "" && i < len(k.cells) && !used[k.cells[i]] {
+			used[k.cells[i]] = true
+			inputs[i].ID = k.cells[i].view.ID
+		}
+	}
+
+	return inputs
+}
+
+// replace sets the cells from inputs, emits the new view and returns the
+// cells as file cells. The caller holds k.mu.
+func (k *Kernel) replace(inputs []CellInput) []notebook.Cell {
+	known := map[string]*cell{}
+	for _, c := range k.cells {
+		known[c.view.ID] = c
+	}
+
+	cells := make([]*cell, 0, len(inputs))
+	raw := make([]notebook.Cell, 0, len(inputs))
+
+	for _, input := range inputs {
+		c, ok := known[input.ID]
+		if ok {
+			delete(known, input.ID)
+			c.setSource(input.Marker, input.Body)
+		} else {
+			c = k.newCell(input)
+		}
+
+		cells = append(cells, c)
+		raw = append(raw, notebook.Cell{Marker: input.Marker, Body: input.Body})
+	}
+
+	for _, gone := range known {
+		delete(k.queue, gone)
+
+		if gone.run != nil {
+			gone.run.cancelled = true
+			gone.run.cancel()
+		}
+	}
+
+	k.cells = cells
+	k.refreshValues()
+
+	snap := k.snapshot()
+	k.cfg.Emit(Event{Type: EventNotebook, Notebook: &snap})
+
+	return raw
 }
 
 // setValue stores a checked widget value and reruns its readers.
