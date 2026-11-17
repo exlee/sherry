@@ -12,6 +12,7 @@ import { decodeBase64, type CellView, type KernelEvent, type Size, type Theme } 
 import { TerminalOutput, TextOutput } from "./output.ts";
 import { WidgetPanel, type SetValue } from "./widgets.ts";
 import { isAnonymous } from "./anonymous.ts";
+import { conditionPassed } from "./condition.ts";
 import type { SetUIValue } from "./elements.ts";
 
 const highlight = HighlightStyle.define([
@@ -107,6 +108,7 @@ export class Cell {
   view: CellView;
   private readonly marker = document.createElement("input");
   private readonly status = document.createElement("span");
+  private condPassed = false;
   private readonly tagList = document.createElement("span");
   private tagsKey = "";
   private readonly inputs = document.createElement("div");
@@ -382,6 +384,8 @@ export class Cell {
     const { status, exit, missing } = this.view;
     this.root.dataset.status = status;
     this.root.toggleAttribute("data-anonymous", isAnonymous(this.view));
+    this.condPassed = conditionPassed(this.condPassed, this.view);
+    this.root.toggleAttribute("data-undecided", !this.condPassed && status !== "hidden");
     if (status === "waiting" && missing?.length) this.status.textContent = `waiting for ${missing.map((name) => `$${name}`).join(" ")}`;
     else this.status.textContent = exit !== undefined && status !== "running" ? `${status} · exit ${exit}` : status;
   }

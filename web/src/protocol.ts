@@ -9,6 +9,7 @@ export interface Header {
   kind: Kind;
   name: string;
   attrs: Record<string, string>;
+  cond?: string;
 }
 
 export interface Widget {
