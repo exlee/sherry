@@ -119,6 +119,9 @@ export class Cell {
   private readonly runButton: HTMLButtonElement;
   private readonly outputHost = document.createElement("div");
   private text = new TextOutput();
+  // stale is set between the clear of a rerun and its first output. The old
+  // output stays on screen until then, so a rerun does not flicker.
+  private stale = false;
   private terminal: TerminalOutput | null = null;
   private deleteArmed = 0;
   // Last rendered content; equal keys skip a rebuild.
@@ -287,11 +290,11 @@ export class Cell {
     switch (event.type) {
       case "clear":
         this.view.log = [];
-        this.text.clear();
-        this.terminal?.clear();
+        this.stale = true;
         this.renderStatus();
         break;
       case "output":
+        this.freshen();
         this.view.log.push({ stream: event.stream ?? "stdout", data: event.data, element: event.element });
         this.writeEntry(event.stream ?? "stdout", event.data, event.element);
         if (this.view.log.length === 1) this.renderStatus();
@@ -301,10 +304,12 @@ export class Cell {
         this.view.exit = event.exit;
         if (event.outputs) this.view.outputs = event.outputs;
         this.view.missing = event.missing;
+        if (event.status !== "running" && event.status !== "queued") this.freshen();
         this.renderStatus();
         if (event.status === "running") this.terminal?.focus();
         break;
       case "error":
+        this.freshen();
         this.text.note(event.error ?? "error", "note-error");
         break;
     }
@@ -378,6 +383,14 @@ export class Cell {
     );
     this.outputHost.prepend(this.terminal.root);
     return this.terminal;
+  }
+
+  // freshen drops the old output once the rerun has something to show or ends.
+  private freshen(): void {
+    if (!this.stale) return;
+    this.stale = false;
+    this.text.clear();
+    this.terminal?.clear();
   }
 
   private renderStatus(): void {

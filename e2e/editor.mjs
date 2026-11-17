@@ -182,6 +182,26 @@ try {
     })()`,
     "outline lists the title and the markdown headings",
   );
+// Typing in the `sherry ui text_input` reruns the result cell. The old
+// output stays until the new output replaces it, so no frame shows the
+// cell without a result line.
+await waitFor(cdp, sessionId, text("result: 1"), "result cell read the text_input default");
+await cdp.send(
+  "Runtime.evaluate",
+  {
+    expression: `(() => {
+      const out = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.trim().endsWith("cell: result")).querySelector(".text-output");
+      window.__gaps = 0;
+      new MutationObserver(() => { if (!out.textContent.includes("result: ")) window.__gaps++; }).observe(out, { subtree: true, childList: true, characterData: true });
+      const input = document.querySelector(".ui-text-input input");
+      input.value = "1x";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  },
+  sessionId,
+);
+await waitFor(cdp, sessionId, text("result: 1x"), "typing reran the result cell");
+await waitFor(cdp, sessionId, "window.__gaps === 0", "the rerun never showed the result cell without output");
   await screenshot("ui");
 
   await navigate(url);
