@@ -304,3 +304,34 @@ func FormatMarker(header Header) (string, error) {
 
 	return strings.Join(parts, " ") + "\n", nil
 }
+
+// Spaced returns cells with a blank line at the end of every body that
+// precedes a marker, so that saved cells are visually apart. Bodies that
+// already end in a blank line keep their text.
+func Spaced(cells []Cell) []Cell {
+	out := slices.Clone(cells)
+
+	for i := range out[:max(len(out)-1, 0)] {
+		cell := &out[i]
+		if cell.Marker == "" && cell.Body == "" {
+			continue
+		}
+
+		eol := "\n"
+		if strings.HasSuffix(cell.Body, "\r\n") {
+			eol = "\r\n"
+		}
+
+		if cell.Body == eol || strings.HasSuffix(cell.Body, "\n"+eol) {
+			continue
+		}
+
+		if cell.Body != "" && !strings.HasSuffix(cell.Body, "\n") {
+			cell.Body += eol
+		}
+
+		cell.Body += eol
+	}
+
+	return out
+}

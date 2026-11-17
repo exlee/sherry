@@ -402,7 +402,7 @@ func (k *Kernel) Save(inputs []CellInput) error {
 	snap := k.snapshot()
 	k.cfg.Emit(Event{Type: EventNotebook, Notebook: &snap})
 
-	return writeAtomic(k.cfg.Path, notebook.Format(raw))
+	return writeAtomic(k.cfg.Path, notebook.Format(notebook.Spaced(raw)))
 }
 
 // Run queues a cell. A PTY cell starts at once.

@@ -369,3 +369,32 @@ func TestSetupTakesNoCond(t *testing.T) {
 		t.Fatalf("%q: err %v, want %v", marker, err, notebook.ErrSetupCond)
 	}
 }
+
+// TestSpacedBlankLineBeforeMarkers checks that a spaced notebook has a blank
+// line before every marker after the first line, that Spaced only appends
+// line ends to bodies, and that a second Spaced changes nothing.
+func TestSpacedBlankLineBeforeMarkers(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		cells := notebook.Parse(sourceGen().Draw(t, "src"))
+		spaced := notebook.Spaced(cells)
+
+		lines := strings.Split(notebook.Format(spaced), "\n")
+		for i, line := range lines {
+			if i > 0 && notebook.IsMarker(line) && strings.TrimSuffix(lines[i-1], "\r") != "" {
+				t.Fatalf("line %d %q has no blank line before it", i, line)
+			}
+		}
+
+		for i, cell := range spaced {
+			if cell.Marker != cells[i].Marker || strings.TrimRight(cell.Body, "\r\n") != strings.TrimRight(cells[i].Body, "\r\n") {
+				t.Fatalf("cell %d text changed: got %+v, from %+v", i, cell, cells[i])
+			}
+		}
+
+		if again := notebook.Spaced(spaced); !slices.Equal(again, spaced) {
+			t.Fatalf("second Spaced changed cells:\n got %+v\nwant %+v", again, spaced)
+		}
+	})
+}
