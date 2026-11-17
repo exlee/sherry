@@ -541,7 +541,7 @@ class App implements CellHost {
   }
 
   // startSettings wires the gear menu. Debug shows what cells read and set.
-  // Show hidden keeps cells whose condition failed in play mode.
+  // Show hidden keeps cells whose condition failed or has not run.
   private startSettings(): void {
     const button = document.getElementById("settings") as HTMLButtonElement;
     const menu = document.getElementById("settings-menu") as HTMLElement;

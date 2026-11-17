@@ -149,8 +149,8 @@ select, input, textarea {
 .cell[data-status="hidden"],
 .cell[data-undecided] { border-left-style: dashed; opacity: 0.55; }
 .cell.filtered-out,
-:root:not([data-show-hidden])[data-mode="play"] .cell[data-status="hidden"],
-:root:not([data-show-hidden])[data-mode="play"] .cell[data-undecided],
+:root:not([data-show-hidden]) .cell[data-status="hidden"],
+:root:not([data-show-hidden]) .cell[data-undecided],
 [data-mode="play"] .cell[data-anonymous]:not([data-status="hidden"]) { display: none; }
 .cell[data-status="waiting"] { border-left-color: var(--warning); border-left-style: dotted; }
 .widget-unset .widget-label { color: var(--warning); }
