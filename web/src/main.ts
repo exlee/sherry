@@ -6,6 +6,7 @@ import { Cell, type CellHost } from "./cell.ts";
 import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
 import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 import { shortName } from "./names.ts";
+import { playRuns } from "./status.ts";
 import { allTags, formatHash, parseHash, shown } from "./tags.ts";
 import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
@@ -89,7 +90,11 @@ class App implements CellHost {
   private selected = parseHash(location.hash);
 
   start(): void {
-    this.modeButton.addEventListener("click", () => this.setPlay(!this.play));
+    this.modeButton.addEventListener("click", () => {
+      this.setPlay(!this.play);
+      // Play mode shows only output: run the cells that have none yet.
+      if (this.play) for (const c of playRuns(this.cells, (cell) => cell.view.status)) this.run(c);
+    });
     document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll" }));
     document.getElementById("add")?.addEventListener("click", () => this.addAfter(this.cells[this.cells.length - 1]));
     this.themeSelect.addEventListener("change", () => this.pickTheme(this.themeSelect.value, true));

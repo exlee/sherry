@@ -2,7 +2,14 @@
 // when it says more than the color: missing inputs, a non-zero exit code,
 // or a cancelled run.
 
-import type { CellView } from "./protocol.ts";
+import type { CellView, Status } from "./protocol.ts";
+
+// playRuns picks the cells that a switch to play mode runs: cells that never
+// ran and cells with outdated output. Play mode shows only output, so these
+// cells would show nothing or stale output.
+export function playRuns<T>(cells: readonly T[], status: (cell: T) => Status): T[] {
+  return cells.filter((cell) => status(cell) === "idle" || status(cell) === "stale");
+}
 
 export function statusText(view: Pick<CellView, "status" | "exit" | "missing">): string {
   const { status, exit, missing } = view;
