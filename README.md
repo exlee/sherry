@@ -285,13 +285,14 @@ The frontend bundle in `internal/server/dist` is committed, so `go build`
 needs no Node.
 
 ```sh
-rake web          # typecheck and bundle the frontend
-rake build        # build ./sherry
-rake test         # unit and property tests (rapid, fast-check)
-rake integration  # real bash, PTY and WebSocket tests
-rake fuzz         # every fuzz target, 10s each
-rake bench        # benchmarks, skipped on high load
-rake e2e          # headless Chrome over CDP, saves e2e/out/*.png
-rake lint         # golangci-lint (all linters), nilaway, govulncheck
-rake check        # all of the above
+task web          # typecheck and bundle the frontend
+task build        # build ./sherry
+task install:local # build, then copy sherry to ~/.local/bin
+task test         # unit and property tests (rapid, fast-check)
+task integration  # real bash, PTY and WebSocket tests
+task fuzz         # every fuzz target, 10s each
+task bench        # benchmarks, skipped on high load
+task e2e          # headless Chrome over CDP, saves e2e/out/*.png
+task lint         # golangci-lint (all linters), nilaway, govulncheck
+task check        # all of the above
 ```

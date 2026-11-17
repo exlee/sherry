@@ -1,0 +1,79 @@
+# Tasks for building and checking sherry. `task --list` lists them.
+version: '3'
+
+set: [errexit, nounset, pipefail]
+
+vars:
+  TOOL: go tool -modfile=tools/go.mod
+  BIN: sherry
+  LOCAL_BIN: '{{.HOME}}/.local/bin'
+
+tasks:
+  default:
+    cmds:
+      - task: check
+
+  web:
+    desc: Typecheck and bundle the frontend into internal/server/dist
+    dir: web
+    cmds:
+      - pnpm install --frozen-lockfile && pnpm build
+
+  build:
+    desc: Build the self-contained binary
+    cmds:
+      - task: web
+      - go build -o {{.BIN}} .
+
+  install:local:
+    desc: Build and copy the binary to ~/.local/bin
+    cmds:
+      - task: build
+      - mkdir -p {{shellQuote .LOCAL_BIN}}
+      - install -m 0755 {{.BIN}} {{shellQuote .LOCAL_BIN}}/{{.BIN}}
+
+  test:
+    desc: Unit and property tests (Go and TypeScript)
+    cmds:
+      - go test -race ./...
+      - pnpm -C web test
+
+  integration:
+    desc: Tests that run real bash, PTYs and the WebSocket server
+    cmds:
+      - go test -race -tags integration ./...
+
+  fuzz:
+    desc: Run every fuzz target, DURATION each (default 10s)
+    vars:
+      DURATION: '{{.DURATION | default "10s"}}'
+    cmds:
+      - ruby scripts/fuzz.rb {{shellQuote .DURATION}}
+
+  bench:
+    desc: Benchmarks, skipped on high load
+    cmds:
+      - ruby scripts/bench.rb
+
+  e2e:
+    desc: Headless Chrome test of the editor; saves e2e/out/*.png
+    cmds:
+      - task: build
+      - node e2e/editor.mjs ./{{.BIN}}
+
+  lint:
+    desc: golangci-lint with every linter, nilaway, govulncheck
+    cmds:
+      - '{{.TOOL}} golangci-lint run ./...'
+      - '{{.TOOL}} nilaway -include-pkgs=axk.sh/sherry -test=false ./...'
+      - '{{.TOOL}} govulncheck ./...'
+
+  check:
+    desc: Everything that gates a change
+    cmds:
+      - task: lint
+      - task: test
+      - task: integration
+      - task: fuzz
+      - task: bench
+      - task: e2e
