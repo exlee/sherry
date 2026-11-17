@@ -146,7 +146,8 @@ select, input, textarea {
 .cell[data-status="done"] { border-left-color: var(--success); }
 .cell[data-status="failed"], .cell[data-status="cancelled"] { border-left-color: var(--danger); }
 .cell[data-status="stale"] { border-left-color: var(--warning); }
-.cell[data-status="hidden"] { border-left-style: dashed; opacity: 0.55; }
+.cell[data-status="hidden"],
+.cell[data-undecided] { border-left-style: dashed; opacity: 0.55; }
 .cell.filtered-out,
 :root:not([data-show-hidden])[data-mode="play"] .cell[data-status="hidden"],
 :root:not([data-show-hidden])[data-mode="play"] .cell[data-undecided],
