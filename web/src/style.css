@@ -262,3 +262,15 @@ footer.add { text-align: center; padding: 8px 0 40px; }
   color: var(--warning);
   cursor: help;
 }
+
+/* Copy buttons on JSON blocks and plain text output; shown on hover or focus. */
+.copy-button {
+  font: 11px var(--sans); color: var(--muted); background: var(--surfaceAlt);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 8px; cursor: pointer;
+  opacity: 0; transition: opacity 0.1s;
+}
+.copy-button:hover { color: var(--accent); }
+.copy-button:focus-visible, :is(.text-output, .output-json):hover > .copy-button { opacity: 1; }
+.text-output > .copy-button { position: sticky; top: 0; float: right; z-index: 1; }
+.output-json { position: relative; }
+.output-json > .copy-button { position: absolute; top: 0; right: 0; }

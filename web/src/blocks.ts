@@ -4,6 +4,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { Parser } from "./ansi.ts";
+import { copyButton, jsonCopyText } from "./copy.ts";
 import { parseCSV, prettyJSON, type Mode } from "./modes.ts";
 
 function plainText(text: string): string {
@@ -67,7 +68,7 @@ export class Block {
         const pre = document.createElement("pre");
         pre.textContent = pretty ?? text;
         if (pretty === null) pre.className = "output-json-broken";
-        this.root.replaceChildren(pre);
+        this.root.replaceChildren(copyButton(() => jsonCopyText(plainText(this.text))), pre);
         return;
       }
       case "csv":

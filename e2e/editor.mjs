@@ -138,6 +138,30 @@ try {
     `!!(document.querySelector('.output-markdown h2 em') && document.querySelector('.output-json pre:not(.output-json-broken)')?.textContent.includes('\\n  ') && document.querySelector('.output-csv th'))`,
     "output modes rendered markdown, pretty JSON and a CSV table",
   );
+  // The copy buttons put the pretty JSON and the plain text lines on the clipboard.
+  await cdp.send(
+    "Runtime.evaluate",
+    {
+      expression: `(() => {
+        window.__copied = [];
+        navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
+        document.querySelector('.output-json > .copy-button').click();
+        document.querySelector('.text-output > .copy-button').click();
+      })()`,
+    },
+    sessionId,
+  );
+  await waitFor(
+    cdp,
+    sessionId,
+    `(() => {
+      const [json, text] = window.__copied;
+      const out = document.querySelector('.text-output:has(> .copy-button)');
+      return json === document.querySelector('.output-json pre').textContent &&
+        text === [...out.querySelectorAll(':scope > .line')].map((l) => l.textContent).join('\\n');
+    })()`,
+    "copy buttons copied the JSON and the text output",
+  );
   // The outline is the file title, then the headings of the markdown output.
   await waitFor(
     cdp,

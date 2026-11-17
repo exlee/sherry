@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { COLORS, Parser, type Style } from "./ansi.ts";
 import { Block } from "./blocks.ts";
+import { copyButton, linesText } from "./copy.ts";
 import { renderElement } from "./elements.ts";
 import { isMode, ModeSplitter, step, TEXT_STATE, type Mode } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
@@ -37,6 +38,11 @@ export class TextOutput {
   private modes = new ModeSplitter();
   private block: Block | null = null;
   private state = TEXT_STATE;
+
+  // copy copies the plain text lines, stdout and stderr, without the blocks.
+  private readonly copy = copyButton(() =>
+    linesText(Array.from(this.root.querySelectorAll<HTMLElement>(":scope > .line"), (line) => line.textContent ?? "")),
+  );
 
   constructor() {
     this.root.className = "output text-output";
@@ -119,6 +125,7 @@ export class TextOutput {
     if (this.line) return this.line;
     const line = document.createElement("div");
     line.className = "line";
+    if (!this.copy.isConnected) this.root.prepend(this.copy);
     this.root.append(line);
     this.line = line;
     if (++this.lines > MAX_LINES) {
