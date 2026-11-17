@@ -13,7 +13,8 @@ import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type He
 const SAVE_DELAY = 600;
 // Reconnect backoff bounds.
 const RECONNECT_MIN = 250;
-const RECONNECT_MAX = 5000;
+// Stays below ReuseWait in main.go, so that a restarted sherry finds the tab.
+const RECONNECT_MAX = 1000;
 const THEME_KEY = "sherry.theme";
 const OUTLINE_KEY = "sherry.outline";
 const DEBUG_KEY = "sherry.debug";

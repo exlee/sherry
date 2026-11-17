@@ -117,6 +117,7 @@ type Hub struct {
 	mu      sync.Mutex
 	clients map[*client]bool
 	emptied chan struct{}
+	joined  chan struct{}
 }
 
 type client struct {
@@ -129,7 +130,7 @@ func (c *client) drop() { c.once.Do(func() { close(c.gone) }) }
 
 // NewHub returns an empty hub.
 func NewHub() *Hub {
-	return &Hub{clients: map[*client]bool{}, emptied: make(chan struct{}, 1)}
+	return &Hub{clients: map[*client]bool{}, emptied: make(chan struct{}, 1), joined: make(chan struct{}, 1)}
 }
 
 // Emit sends an event to every tab. It never blocks.
@@ -187,11 +188,29 @@ func (h *Hub) StopWhenAbandoned(
 	}
 }
 
+// AwaitTab reports whether a tab joined, or joins within wait. after is the
+// clock, normally time.After.
+func (h *Hub) AwaitTab(ctx context.Context, wait time.Duration, after func(time.Duration) <-chan time.Time) bool {
+	select {
+	case <-h.joined:
+		return true
+	case <-after(wait):
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (h *Hub) add(c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	h.clients[c] = true
+
+	select {
+	case h.joined <- struct{}{}:
+	default:
+	}
 }
 
 func (h *Hub) remove(c *client) {

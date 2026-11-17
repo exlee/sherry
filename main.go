@@ -64,6 +64,10 @@ const ReadHeaderTimeout = 10 * time.Second
 // defaultAddr is the listen address when -addr is not given.
 const defaultAddr = "127.0.0.1:0"
 
+// ReuseWait is how long sherry waits at start for an open tab to reconnect
+// before it opens a new one. It is longer than RECONNECT_MAX in web/src/main.ts.
+const ReuseWait = 1500 * time.Millisecond
+
 // ShutdownGrace bounds the HTTP shutdown.
 const ShutdownGrace = 3 * time.Second
 
@@ -467,7 +471,7 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 		return fmt.Errorf("edit: %w", err)
 	}
 
-	serveErr := serve(ctx, srv, k, opts, abs, stdout)
+	serveErr := serve(ctx, srv, hub, k, opts, abs, stdout)
 
 	if !k.Close() {
 		return errors.Join(serveErr, stuck(stderr))
@@ -493,7 +497,8 @@ func stuck(stderr io.Writer) error {
 }
 
 func serve(
-	ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editFlags, abs string, stdout io.Writer,
+	ctx context.Context, srv *server.Server, hub *server.Hub, k *kernel.Kernel, opts editFlags, abs string,
+	stdout io.Writer,
 ) error {
 	listener, err := listen(ctx, opts.addr, abs)
 	if err != nil {
@@ -519,7 +524,9 @@ func serve(
 		k.RunAll()
 	}
 
-	if !opts.noOpen {
+	// A tab left open from an earlier run reconnects on its own; open the
+	// browser only when none does.
+	if !opts.noOpen && !hub.AwaitTab(ctx, ReuseWait, time.After) {
 		openBrowser(url)
 	}
 
