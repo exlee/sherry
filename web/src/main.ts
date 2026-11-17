@@ -5,6 +5,7 @@ import { bashWarning } from "./bash.ts";
 import { Cell, type CellHost } from "./cell.ts";
 import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
 import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
+import { shortName } from "./names.ts";
 import { allTags, formatHash, parseHash, shown } from "./tags.ts";
 import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
@@ -158,7 +159,7 @@ class App implements CellHost {
   }
 
   // insert adds a cell at index and starts editing it.
-  private insert(index: number, marker = `# %% cell: cell${this.cells.length + 1}\n`, body = ""): Cell {
+  private insert(index: number, marker = `# %% cell: ${shortName(new Set(this.cells.map((c) => c.view.header.name)))}\n`, body = ""): Cell {
     const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const view: CellView = {
       id,
