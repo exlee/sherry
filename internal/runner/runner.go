@@ -89,6 +89,9 @@ type Spec struct {
 	Setup string
 	// Restore carries the outputs of the earlier cells.
 	Restore capture.Delta
+	// Refs maps the ref texts of `sherry ui` inputs to their values. Restored
+	// variables that hold a ref text get the value.
+	Refs map[string]string
 	// Last is the stdout of the previous cell. The cell body sees it as $_.
 	Last string
 	// Cells maps the names of the earlier cells to their stdout. The cell
@@ -202,6 +205,12 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 	}
 
 	cells := ""
+
+	refs, err := RefScript(spec.Restore, spec.Refs)
+	if err != nil {
+		return runFiles{}, err
+	}
+
 	if spec.Assoc {
 		cells, err = CellScript(spec.Cells)
 		if err != nil {
@@ -217,6 +226,7 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 	paths := map[string]string{
 		filepath.Join(dir, "widgets.sh"):   prelude,
 		filepath.Join(dir, "restore.sh"):   spec.Restore.Script(),
+		filepath.Join(dir, "refs.sh"):      refs,
 		filepath.Join(dir, "cellmap.sh"):   cells,
 		filepath.Join(dir, "last"):         spec.Last,
 		filepath.Join(dir, "cond.sh"):      spec.Cond,
@@ -347,6 +357,7 @@ export -f sherry
 source "$` + EnvDir + `/widgets.sh"
 source "$` + EnvDir + `/cells/setup.sh"
 source "$` + EnvDir + `/restore.sh"
+source "$` + EnvDir + `/refs.sh"
 source "$` + EnvDir + `/cellmap.sh"
 while read -r __sherry_name; do
   declare -p "$__sherry_name" >/dev/null 2>&1 || printf '%s\n' "$__sherry_name" >> "$` + EnvDir + `/` + missingFile + `"

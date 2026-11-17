@@ -35,8 +35,13 @@ sherry ui html "<h3>HTML output</h3><p>Rendered in a sandboxed frame.</p>"
 
 # %% cell: ask
 cell_ask() {
-# text_input prints its value, also inside $(...). Typing reruns the cell.
+# text_input prints a ref, REF[ID]. Later cells see the typed value.
 RESULT=$(sherry ui text_input label=Result placeholder="Insert result" default=1)
+}
+
+# %% cell: result
+cell_result() {
+# Typing in the input reruns this cell.
 echo "result: $RESULT"
 }
 
@@ -63,4 +68,5 @@ cell_search_form
 cell_fetch_form
 cell_links_and_html
 cell_ask
+cell_result
 cell_output_modes

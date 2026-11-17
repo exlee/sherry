@@ -49,7 +49,7 @@ const usage = `usage:
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
   sherry ui text_input [label=L] [placeholder=P] [default=D]
-                                print the value of a text input; typing reruns the cell
+                                print REF[ID]; later cells see the typed value in its place
   sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version

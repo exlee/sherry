@@ -148,9 +148,9 @@ RESULT=$(sherry ui text_input placeholder="Insert result" default=1)
 echo "got $RESULT"
 `
 
-// TestTextInputValue checks that `sherry ui text_input` in $(...) prints
-// its default, and that a value from the browser reruns the cell and the
-// cell that reads the variable.
+// TestTextInputValue checks that `sherry ui text_input` in $(...) gives a
+// ref that the next cell sees as the default, and that a browser value
+// reruns the reading cell but not the cell of the input.
 func TestTextInputValue(t *testing.T) {
 	t.Parallel()
 
@@ -161,7 +161,7 @@ func TestTextInputValue(t *testing.T) {
 
 	read(t, conn, &hello)
 
-	show := hello.Notebook.Cells[1].ID
+	ask, show := hello.Notebook.Cells[0].ID, hello.Notebook.Cells[1].ID
 	value := "two words"
 
 	send(t, conn, server.ClientMessage{Type: server.MsgRunAll})
@@ -183,6 +183,11 @@ func TestTextInputValue(t *testing.T) {
 		var event kernel.Event
 
 		read(t, conn, &event)
+
+		if event.Cell == ask && event.Type == kernel.EventClear {
+			t.Fatal("the cell of the input reran")
+		}
+
 		trackOutput(t, event, text, input)
 	}
 }

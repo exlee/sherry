@@ -227,6 +227,14 @@ func ReadOnly(decl string) bool {
 	return ok && strings.ContainsRune(flags, 'r')
 }
 
+// Array reports whether a `declare -p` line declares an indexed or
+// associative array.
+func Array(decl string) bool {
+	flags, ok := declFlags(decl)
+
+	return ok && strings.ContainsAny(flags, "aA")
+}
+
 // Exported reports whether a `declare -p` line declares an exported variable.
 func Exported(decl string) bool {
 	flags, ok := declFlags(decl)

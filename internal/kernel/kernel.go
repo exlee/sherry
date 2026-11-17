@@ -282,8 +282,11 @@ type Kernel struct {
 	uiDir      string
 	uiPath     string
 	uiListener net.Listener
-	// uiValues holds the browser values of `sherry ui` inputs.
-	uiValues map[string]string
+	// uiRefs maps "<cell ID>/<position>" to the ref ID of an input, so a
+	// rerun keeps the ref.
+	uiRefs map[string]string
+	// uiInputs maps ref IDs to the inputs.
+	uiInputs map[string]*uiInput
 }
 
 // New opens the notebook source src and starts the run worker.
@@ -313,7 +316,8 @@ func New(cfg Config, src string) *Kernel {
 		wake:     make(chan struct{}, 1),
 		values:   map[string]string{},
 		queue:    map[*cell]bool{},
-		uiValues: map[string]string{},
+		uiRefs:   map[string]string{},
+		uiInputs: map[string]*uiInput{},
 	}
 
 	k.openUI()
@@ -969,6 +973,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		Restore: capture.Delta{Set: map[capture.Key]string{}},
 		Cells:   map[string]string{},
 		Assoc:   k.cfg.Shell.Assoc,
+		Refs:    k.refValues(),
 	}
 
 	spec.Name = c.name()

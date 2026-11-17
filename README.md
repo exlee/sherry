@@ -157,10 +157,10 @@ sherry ui link URL [LABEL]
 sherry ui html '<b>hi</b>'        # or HTML on standard input
 ```
 
-`sherry ui text_input` shows a text input and prints its value, so it works
-in command substitution. The first run prints the default. Typing reruns the
-cell with the new value, and the cells that read the variable rerun too.
-Outside the editor it prints the default.
+`sherry ui text_input` shows a text input and prints a ref, `REF[ID]`. A
+variable that holds the ref gets the typed value, or the default, in every
+later cell. Typing reruns the cells that read such a variable; the cell of
+the input does not rerun. Outside the editor it prints the default.
 
 ```sh
 RESULT=$(sherry ui text_input [label=L] [placeholder=P] [default=D])

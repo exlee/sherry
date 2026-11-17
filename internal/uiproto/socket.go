@@ -17,6 +17,15 @@ const (
 	EnvRun    = "SHERRY_RUN"
 )
 
+// Ref returns the text that `sherry ui text_input` prints in the editor:
+// REF[ID]. A later cell sees the value of the input in place of the text.
+func Ref(id string) string {
+	return "REF[" + id + "]"
+}
+
+// RefIDLen is the length of a ref ID.
+const RefIDLen = 8
+
 // Request is one element that `sherry ui` sends to the socket.
 type Request struct {
 	Run     string  `json:"run"`
