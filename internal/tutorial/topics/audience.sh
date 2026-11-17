@@ -6,7 +6,7 @@
 
 # %% cell: who
 cell_who() {
-# @select ROLE options=devops,vendor-admin,everyone default=everyone label="I am"
+# @option ROLE options=devops,vendor-admin,everyone default=everyone label="I am"
 echo "%% output: markdown"
 echo "# Release runbook"
 echo "Pick your role above. Cells for other roles hide."

@@ -13,14 +13,21 @@ export interface Header {
 }
 
 export interface Widget {
-  type: "slider" | "number" | "text" | "textarea" | "select" | "checkbox";
+  type: "slider" | "number" | "text" | "textarea" | "checkbox" | "toggle" | "option" | "radio" | "multiselect";
   name: string;
   attrs: Record<string, string>;
   // Attributes with an expansion, as shell text.
   exprs?: Record<string, string>;
   // Set while an expression has no value; the widget has no value either.
   pending?: boolean;
+  // Parsed options= of option, radio and multiselect widgets.
+  choices?: Choice[] | null;
   line: number;
+}
+
+export interface Choice {
+  value: string;
+  label: string;
 }
 
 export interface Analysis {

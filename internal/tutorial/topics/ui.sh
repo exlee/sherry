@@ -7,7 +7,7 @@
 # %% cell: query
 cell_query() {
 # @text QUERY default="bash notebook"
-# @select ENGINE options=ddg,wikipedia default=ddg
+# @option ENGINE options=ddg,wikipedia default=ddg
 echo "query: $QUERY"
 }
 

@@ -192,7 +192,7 @@ try {
   await waitFor(
     cdp,
     sessionId,
-    `[...document.querySelectorAll(".widget-select select")].some((s) => [...s.options].map((o) => o.value).join() === "apple,pear,plum")`,
+    `[...document.querySelectorAll(".widget-option select")].some((s) => [...s.options].filter((o) => o.value !== "").map((o) => o.value).join() === "apple,pear,plum")`,
     "select shows the expanded options",
   );
   // validate= rejects a value and shows its output. A valid value reruns
@@ -221,6 +221,29 @@ try {
   await waitFor(cdp, sessionId, text("result: 12 x apple"), "a valid value reran the cell");
   await waitFor(cdp, sessionId, `${amount}.closest(".widget-box").querySelector(".widget-error").textContent === ""`, "the error line cleared");
   await waitFor(cdp, sessionId, "window.__gaps === 0", "the rerun never showed the cell without output");
+  // Toggle, radio and multiselect send their values; options show labels.
+  await waitFor(cdp, sessionId, text("size=m toppings=cheese,olive bold=true"), "choice widgets ran with their defaults");
+  const widgetBy = (label) => `[...document.querySelectorAll(".widget")].find((w) => w.querySelector(".widget-label").textContent === ${JSON.stringify(label)})`;
+  await cdp.send("Runtime.evaluate", { expression: `${widgetBy("Bold")}.querySelector("button.toggle").click()` }, sessionId);
+  await waitFor(cdp, sessionId, `${text("bold=false")} && ${widgetBy("Bold")}.querySelector(".toggle-state").textContent === "off"`, "the toggle switched off");
+  await cdp.send("Runtime.evaluate", { expression: `[...${widgetBy("SIZE")}.querySelectorAll(".choice")].find((c) => c.textContent === "Large").querySelector("input").click()` }, sessionId);
+  await waitFor(cdp, sessionId, text("size=l toppings=cheese,olive"), "a radio label picked its value");
+  await cdp.send(
+    "Runtime.evaluate",
+    {
+      expression: `(() => { const s = ${widgetBy("Toppings")}.querySelector("input[type=search]"); s.value = "PEP"; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+    },
+    sessionId,
+  );
+  await waitFor(
+    cdp,
+    sessionId,
+    `[...${widgetBy("Toppings")}.querySelectorAll(".choice")].filter((c) => !c.hidden).map((c) => c.textContent).join() === "Peppers"`,
+    "search filtered the multiselect options",
+  );
+  await cdp.send("Runtime.evaluate", { expression: `[...${widgetBy("Toppings")}.querySelectorAll(".choice")].find((c) => !c.hidden).querySelector("input").click()` }, sessionId);
+  await waitFor(cdp, sessionId, text("toppings=cheese,olive,pepper"), "a multiselect pick joined the values in option order");
+  await screenshot("choices");
 
   await cdp.send("Runtime.evaluate", {
     expression: `(() => { const s = document.querySelector('input[type=range]'); s.value = "3"; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,

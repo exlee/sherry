@@ -290,7 +290,7 @@ func TestCellMapReader(t *testing.T) {
 }
 
 const audienceNotebook = `# %% cell: role
-# @select ROLE options=devops,vendor default=devops
+# @option ROLE options=devops,vendor default=devops
 # %% cell: ops tags=devops if [[ $ROLE == devops ]]
 OPS=1
 echo ops
@@ -439,7 +439,7 @@ func TestUnsetCondHides(t *testing.T) {
 const exprNotebook = `# %% cell: list
 OPTS="$FIRST,beta"
 # %% cell: pick
-# @select PICK options="$OPTS" default="${OPTS%%,*}" validate='[[ $PICK != beta ]] || { echo "no beta"; false; }'
+# @option PICK options="$OPTS" default="${OPTS%%,*}" validate='[[ $PICK != beta ]] || { echo "no beta"; false; }'
 echo "picked $PICK"
 # %% cell: label
 # @text NOTE label="for $PICK" placeholder="note"

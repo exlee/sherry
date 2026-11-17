@@ -25,7 +25,7 @@ func TestSavedScriptRuns(t *testing.T) {
 	cells := []notebook.Cell{
 		{Body: "#!/usr/bin/env bash\n"},
 		{Marker: "# %% setup:\n", Body: "set -u\n"},
-		{Marker: "# %% cell: who\n", Body: "# @select ROLE options=" + devops + ",vendor default=" + devops + "\nSTEP=who\n"},
+		{Marker: "# %% cell: who\n", Body: "# @option ROLE options=" + devops + ",vendor default=" + devops + "\nSTEP=who\n"},
 		{Marker: "# %% cell: ops if [[ $ROLE == " + devops + " ]]\n", Body: "STEP=\"$STEP,ops\"\n"},
 		{Marker: "# %% cell: vendor if [[ $ROLE == vendor ]]\n", Body: "STEP=\"$STEP,vendor\"\n"},
 		{Marker: "# %% cell: report\n", Body: "echo \"$STEP\"\n"},
@@ -83,7 +83,7 @@ func TestSavedScriptExpandsDefaults(t *testing.T) {
 
 		cells := []notebook.Cell{
 			{Marker: "# %% cell: list\n", Body: "OPTS=" + first + ",other\n"},
-			{Marker: "# %% cell: pick\n", Body: "# @select PICK " + notebook.AttrOptions + `="$OPTS" ` + notebook.AttrDefault + `="${OPTS%%,*}"` + "\necho \"$PICK\"\n"},
+			{Marker: "# %% cell: pick\n", Body: "# @option PICK " + notebook.AttrOptions + `="$OPTS" ` + notebook.AttrDefault + `="${OPTS%%,*}"` + "\necho \"$PICK\"\n"},
 		}
 
 		src, err := notebook.Save(cells)

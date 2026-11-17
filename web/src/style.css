@@ -202,6 +202,22 @@ select, input, textarea {
 .widget-error:empty { display: none; }
 .widget-invalid .widget-label { color: var(--danger); }
 .widget-pending { opacity: 0.6; }
+.widget-radio, .widget-multiselect { align-items: flex-start; }
+.choice-search { display: inline-flex; flex-direction: column; gap: 4px; }
+.choice-search input[type="search"] { min-width: 180px; }
+.choice-list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.choice { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 4px; border-radius: var(--radius); cursor: pointer; }
+.choice:hover { background: var(--surfaceAlt); }
+.choice:has(input:checked) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.choice input { margin: 0; accent-color: var(--accent); }
+.choice[hidden] { display: none; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.toggle-track { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--border); transition: background 0.15s; }
+.toggle-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 30%); transition: transform 0.15s; }
+.toggle[aria-checked="true"] .toggle-track { background: var(--accent); }
+.toggle[aria-checked="true"] .toggle-knob { transform: translateX(16px); }
+.toggle[aria-checked="true"] .toggle-state { color: var(--text); }
+.toggle:focus-visible .toggle-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 .widget { display: flex; align-items: center; gap: 8px; }
 .widget-label { color: var(--muted); font-size: 13px; }

@@ -409,7 +409,7 @@ func TestWidgetExprsResolve(t *testing.T) {
 		options := rapid.SliceOfNDistinct(rapid.StringMatching(`[a-z]{1,5}`), 1, 5, rapid.ID).Draw(t, "options")
 		expr := rapid.SampledFrom([]string{`"$OPTS"`, `$OPTS`, `"${OPTS:-x}"`}).Draw(t, "expr")
 
-		widgets, errs := notebook.ParseWidgets("# @select PICK " + notebook.AttrOptions + "=" + expr + "\n")
+		widgets, errs := notebook.ParseWidgets("# @option PICK " + notebook.AttrOptions + "=" + expr + "\n")
 		if len(errs) > 0 || len(widgets) != 1 {
 			t.Fatalf("widgets %+v errors %+v", widgets, errs)
 		}
@@ -453,6 +453,125 @@ func TestValidateIsCode(t *testing.T) {
 
 		if _, errs := notebook.ParseWidgets("# @text X " + notebook.AttrValidate + `="` + code + `"` + "\n"); len(errs) != 1 {
 			t.Fatalf("double-quoted validate parsed without error: %+v", errs)
+		}
+	})
+}
+
+func choiceGen() *rapid.Generator[[]notebook.Choice] {
+	return rapid.Custom(func(t *rapid.T) []notebook.Choice {
+		values := rapid.SliceOfNDistinct(rapid.StringMatching(`[a-z][a-z0-9_-]{0,5}`), 1, 6, rapid.ID).Draw(t, "values")
+		choices := make([]notebook.Choice, 0, len(values))
+
+		for _, value := range values {
+			label := value
+			if rapid.Bool().Draw(t, "labeled") {
+				label = rapid.StringMatching(`[A-Za-z][A-Za-z0-9 ]{0,8}[A-Za-z0-9]`).Draw(t, "label")
+			}
+
+			choices = append(choices, notebook.Choice{Value: value, Label: label})
+		}
+
+		return choices
+	})
+}
+
+// optionsAttr writes choices as options=: "v=Label" when the label differs.
+func optionsAttr(choices []notebook.Choice) string {
+	items := make([]string, 0, len(choices))
+
+	for _, choice := range choices {
+		item := choice.Value
+		if choice.Label != choice.Value {
+			item += notebook.ChoiceLabel + choice.Label
+		}
+
+		items = append(items, item)
+	}
+
+	return strconv.Quote(strings.Join(items, notebook.ChoiceSep+" "))
+}
+
+// TestChoicesRoundTrip checks that options= with and without labels parses
+// back into its choices for every choosing widget.
+func TestChoicesRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		choices := choiceGen().Draw(t, "choices")
+		kind := rapid.SampledFrom([]notebook.WidgetType{notebook.WidgetOption, notebook.WidgetRadio, notebook.WidgetMultiselect}).Draw(t, "type")
+
+		widgets, errs := notebook.ParseWidgets("# @" + string(kind) + " PICK " + notebook.AttrOptions + "=" + optionsAttr(choices) + "\n")
+		if len(errs) > 0 || len(widgets) != 1 {
+			t.Fatalf("widgets %+v errors %+v", widgets, errs)
+		}
+
+		if got := widgets[0].Choices(); !slices.Equal(got, choices) {
+			t.Fatalf("choices %+v, want %+v", got, choices)
+		}
+
+		for _, choice := range choices {
+			if _, err := widgets[0].Normalize(choice.Label + "#"); err == nil && choice.Label+"#" != choice.Value {
+				t.Fatalf("label %q accepted as a value", choice.Label+"#")
+			}
+		}
+	})
+}
+
+// TestMultiselectValue checks that a multiselect value keeps each picked
+// value once, in option order, and rejects values outside the options.
+func TestMultiselectValue(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		choices := choiceGen().Draw(t, "choices")
+		widget := notebook.Widget{Type: notebook.WidgetMultiselect, Name: "M", Attrs: map[string]string{notebook.AttrOptions: strings.Trim(optionsAttr(choices), `"`)}}
+
+		values := widget.Options()
+		pickedValues := rapid.SliceOf(rapid.SampledFrom(values)).Draw(t, "picked")
+
+		got, err := widget.Normalize(strings.Join(pickedValues, notebook.ChoiceSep))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var want []string
+
+		for _, value := range values {
+			if slices.Contains(pickedValues, value) {
+				want = append(want, value)
+			}
+		}
+
+		if got != strings.Join(want, notebook.ChoiceSep) {
+			t.Fatalf("Normalize(%q) = %q, want %q", pickedValues, got, want)
+		}
+
+		if again, err := widget.Normalize(got); err != nil || again != got {
+			t.Fatalf("normalized value changed: %q -> %q (%v)", got, again, err)
+		}
+
+		if _, err := widget.Normalize(got + notebook.ChoiceSep + strings.Join(values, "") + "#"); !errors.Is(err, notebook.ErrBadValue) {
+			t.Fatalf("unknown value accepted: %v", err)
+		}
+	})
+}
+
+// TestToggleIsBoolean checks that a toggle takes the checkbox values only
+// and starts off.
+func TestToggleIsBoolean(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		widget := notebook.Widget{Type: notebook.WidgetToggle, Name: "T", Attrs: map[string]string{}}
+		value := rapid.String().Draw(t, "value")
+
+		_, err := widget.Normalize(value)
+		if valid := value == notebook.CheckboxOn || value == notebook.CheckboxOff; valid != (err == nil) {
+			t.Fatalf("Normalize(%q) error %v", value, err)
+		}
+
+		if widget.Default() != notebook.CheckboxOff {
+			t.Fatalf("default %q", widget.Default())
 		}
 	})
 }

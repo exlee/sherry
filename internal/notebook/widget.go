@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -22,13 +23,25 @@ const (
 	WidgetNumber   WidgetType = "number"
 	WidgetText     WidgetType = "text"
 	WidgetTextarea WidgetType = "textarea"
-	WidgetSelect   WidgetType = "select"
 	WidgetCheckbox WidgetType = "checkbox"
+	// WidgetToggle is a switch; its value is true or false like a checkbox.
+	WidgetToggle WidgetType = "toggle"
+	// WidgetOption picks one choice from a drop-down list.
+	WidgetOption WidgetType = "option"
+	// WidgetRadio picks one choice from a list of radio buttons.
+	WidgetRadio WidgetType = "radio"
+	// WidgetMultiselect picks any number of choices from a list of
+	// checkboxes. The value joins the picked values with ChoiceSep, in
+	// option order.
+	WidgetMultiselect WidgetType = "multiselect"
 )
 
 // WidgetTypes lists every valid widget type.
 func WidgetTypes() []WidgetType {
-	return []WidgetType{WidgetSlider, WidgetNumber, WidgetText, WidgetTextarea, WidgetSelect, WidgetCheckbox}
+	return []WidgetType{
+		WidgetSlider, WidgetNumber, WidgetText, WidgetTextarea, WidgetCheckbox, WidgetToggle,
+		WidgetOption, WidgetRadio, WidgetMultiselect,
+	}
 }
 
 // Widget attribute names.
@@ -45,7 +58,24 @@ const (
 	// takes it. The value is in the widget variable. A non-zero exit status
 	// rejects the value, and the output of the code is the error message.
 	AttrValidate = "validate"
+	// AttrSearch adds a search box that filters the choices of an option,
+	// radio or multiselect widget. Any value turns it on.
+	AttrSearch = "search"
 )
+
+// ChoiceSep separates the items of options= and the values of a
+// multiselect. ChoiceLabel separates the value of an item from its label:
+// options="v1=Label 1,v2=Label 2".
+const (
+	ChoiceSep   = ","
+	ChoiceLabel = "="
+)
+
+// Choice is one item of options=.
+type Choice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
 
 // Checkbox values as bash sees them, so that `if $FLAG; then` works.
 const (
@@ -66,7 +96,7 @@ var (
 	ErrWidgetName    = errors.New("widget needs one variable name")
 	ErrBadNumber     = errors.New("attribute is not a number")
 	ErrBadRange      = errors.New("min must not be greater than max")
-	ErrNoOptions     = errors.New("select needs options=a,b,c")
+	ErrNoOptions     = errors.New("widget needs options=a,b,c or options=a=Label,b=Label")
 	ErrBadValue      = errors.New("value is not valid for widget")
 	ErrPending       = errors.New("widget attributes are not expanded yet")
 	ErrValidateExpr  = errors.New("validate is bash code; quote it with '...'")
@@ -219,14 +249,64 @@ func (w Widget) Resolve(expanded map[string]string) (Widget, error) {
 	return resolved, nil
 }
 
-// Options returns the choices of a select widget.
-func (w Widget) Options() []string {
-	raw := w.Attrs[AttrOptions]
-	if raw == "" {
-		return nil
+// Choices returns the items of options=. An item "v=Label" has value v and
+// label Label; an item without "=" is its own label. Spaces around items
+// are dropped, and empty items are skipped.
+func (w Widget) Choices() []Choice {
+	var choices []Choice
+
+	for item := range strings.SplitSeq(w.Attrs[AttrOptions], ChoiceSep) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+
+		value, label, found := strings.Cut(item, ChoiceLabel)
+		value = strings.TrimSpace(value)
+
+		if !found {
+			label = value
+		}
+
+		choices = append(choices, Choice{Value: value, Label: strings.TrimSpace(label)})
 	}
 
-	return strings.Split(raw, ",")
+	return choices
+}
+
+// Options returns the values of the choices.
+func (w Widget) Options() []string {
+	choices := w.Choices()
+	values := make([]string, 0, len(choices))
+
+	for _, choice := range choices {
+		values = append(values, choice.Value)
+	}
+
+	return values
+}
+
+// MarshalJSON adds the parsed choices, so that the browser does not parse
+// options= again.
+func (w Widget) MarshalJSON() ([]byte, error) {
+	type plain Widget
+
+	out := struct {
+		plain
+
+		Choices []Choice `json:"choices,omitempty"`
+	}{plain: plain(w)}
+
+	if w.choosing() {
+		out.Choices = w.Choices()
+	}
+
+	data, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("widget json: %w", err)
+	}
+
+	return data, nil
 }
 
 // HasDefault reports whether the widget declares a valid default. A widget
@@ -268,13 +348,13 @@ func (w Widget) Default() string {
 		}
 
 		return value
-	case WidgetSelect:
+	case WidgetOption, WidgetRadio:
 		if options := w.Options(); len(options) > 0 {
 			return options[0]
 		}
-	case WidgetCheckbox:
+	case WidgetCheckbox, WidgetToggle:
 		return CheckboxOff
-	case WidgetText, WidgetTextarea:
+	case WidgetText, WidgetTextarea, WidgetMultiselect:
 	}
 
 	return ""
@@ -290,11 +370,13 @@ func (w Widget) Normalize(value string) (string, error) {
 	switch w.Type {
 	case WidgetSlider, WidgetNumber:
 		return w.normalizeNumber(value)
-	case WidgetSelect:
+	case WidgetOption, WidgetRadio:
 		if !slices.Contains(w.Options(), value) {
 			return "", fmt.Errorf("@%s %s %q: %w", w.Type, w.Name, value, ErrBadValue)
 		}
-	case WidgetCheckbox:
+	case WidgetMultiselect:
+		return w.normalizeMulti(value)
+	case WidgetCheckbox, WidgetToggle:
 		if value != CheckboxOn && value != CheckboxOff {
 			return "", fmt.Errorf("@%s %s %q: %w", w.Type, w.Name, value, ErrBadValue)
 		}
@@ -302,6 +384,11 @@ func (w Widget) Normalize(value string) (string, error) {
 	}
 
 	return value, nil
+}
+
+// choosing reports whether the widget picks from options=.
+func (w Widget) choosing() bool {
+	return w.Type == WidgetOption || w.Type == WidgetRadio || w.Type == WidgetMultiselect
 }
 
 func (w Widget) validate() error {
@@ -319,11 +406,11 @@ func (w Widget) validate() error {
 		if step <= 0 {
 			return fmt.Errorf("@%s %s step: %w", w.Type, w.Name, ErrBadNumber)
 		}
-	case WidgetSelect:
+	case WidgetOption, WidgetRadio, WidgetMultiselect:
 		if len(w.Options()) == 0 {
 			return fmt.Errorf("@%s %s: %w", w.Type, w.Name, ErrNoOptions)
 		}
-	case WidgetText, WidgetTextarea, WidgetCheckbox:
+	case WidgetText, WidgetTextarea, WidgetCheckbox, WidgetToggle:
 	}
 
 	if def, ok := w.Attrs[AttrDefault]; ok {
@@ -333,6 +420,36 @@ func (w Widget) validate() error {
 	}
 
 	return nil
+}
+
+// normalizeMulti keeps the picked values in option order, once each. An
+// empty value picks nothing.
+func (w Widget) normalizeMulti(value string) (string, error) {
+	picked := map[string]bool{}
+
+	for item := range strings.SplitSeq(value, ChoiceSep) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+
+		if !slices.Contains(w.Options(), item) {
+			return "", fmt.Errorf("@%s %s %q: %w", w.Type, w.Name, item, ErrBadValue)
+		}
+
+		picked[item] = true
+	}
+
+	var out []string
+
+	for _, option := range w.Options() {
+		if picked[option] {
+			out = append(out, option)
+			delete(picked, option)
+		}
+	}
+
+	return strings.Join(out, ChoiceSep), nil
 }
 
 func (w Widget) bounds() (float64, float64, float64, error) {

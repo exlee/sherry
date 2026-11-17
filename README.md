@@ -84,7 +84,7 @@ the stdout of the previous cell, without trailing newlines.
 
 ```bash
 # %% cell: who
-# @select ROLE options=devops,vendor-admin
+# @option ROLE options=devops,vendor-admin
 
 # %% cell: deploy tags=devops,sre if [[ $ROLE == devops ]]
 ```
@@ -139,9 +139,19 @@ variable.
 # @number   NAME min= max= step= default= placeholder=
 # @text     NAME default= placeholder=
 # @textarea NAME default= placeholder=
-# @select   NAME options=a,b,c default=b placeholder=
-# @checkbox NAME default=false        # value is true or false
+# @option      NAME options=a,b,c default=b placeholder= search=   # drop-down list
+# @radio       NAME options=a,b,c default=b search=                # radio buttons
+# @multiselect NAME options=a,b,c default=a,c search=              # checkbox list
+# @checkbox    NAME default=false        # value is true or false
+# @toggle      NAME default=false        # a switch; value is true or false
 ```
+
+`options=` takes values, or `value=Label` items:
+`options="s=Small,m=Medium,l=Large"`. The widget shows the labels, and the
+variable holds the value. `search=` with any value adds a search box that
+filters the options. A multiselect value is the picked values joined with
+commas, in option order, such as `a,c`; picking nothing gives an empty
+value.
 
 Every widget takes `label=` and `validate=`. The widgets show above the
 code of the cell.

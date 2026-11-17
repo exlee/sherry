@@ -10,7 +10,7 @@ cell_inputs() {
 # @number   SCALE  min=0 max=10 step=0.5 default=1.5
 # @text     NAME   default="sherry"
 # @textarea NOTE   default="multi-line text"
-# @select   COLOR  options=red,green,blue default=green
+# @option   COLOR  options="red=Red,green=Green,blue=Blue" default=green
 # @checkbox LOUD   default=false
 echo "COUNT=$COUNT SCALE=$SCALE NAME=$NAME COLOR=$COLOR LOUD=$LOUD"
 }
@@ -39,6 +39,16 @@ cell_uses_derived() {
 echo "total: $TOTAL"
 }
 
+# %% cell: picks
+cell_picks() {
+# options= takes "value=Label" items. search= adds a search box.
+# A multiselect value joins the picked values with commas.
+# @toggle      BOLD     default=true label="Bold"
+# @radio       SIZE     options="s=Small,m=Medium,l=Large" default=m
+# @multiselect TOPPINGS options="cheese=Cheese,ham=Ham,olive=Olives,pepper=Peppers,onion=Onions" default=cheese,olive search=on label="Toppings"
+echo "size=$SIZE toppings=$TOPPINGS bold=$BOLD"
+}
+
 # %% cell: choices
 cell_choices() {
 FRUITS="apple,pear,plum"
@@ -50,7 +60,7 @@ cell_pick() {
 # Changing FRUITS updates the options and reruns this cell.
 # validate= is bash code that checks a new value. A failing exit status
 # rejects the value, and the output shows under the widget.
-# @select FRUIT  options="$FRUITS" default="${FRUITS%%,*}" label="Fruit"
+# @option FRUIT  options="$FRUITS" default="${FRUITS%%,*}" label="Fruit"
 # @text   AMOUNT label="Amount" placeholder="a whole number" default=1 validate='[[ $AMOUNT =~ ^[0-9]+$ ]] || { echo "$AMOUNT is not a whole number"; false; }'
 echo "result: $AMOUNT x $FRUIT"
 }
@@ -68,6 +78,12 @@ export NOTE
 export COLOR
 [ -n "${LOUD+set}" ] || LOUD=false
 export LOUD
+[ -n "${BOLD+set}" ] || BOLD=true
+export BOLD
+[ -n "${SIZE+set}" ] || SIZE=m
+export SIZE
+[ -n "${TOPPINGS+set}" ] || TOPPINGS=cheese,olive
+export TOPPINGS
 [ -n "${AMOUNT+set}" ] || AMOUNT=1
 export AMOUNT
 cell_inputs
@@ -75,6 +91,7 @@ cell_uses_count
 cell_uses_flag
 cell_derived
 cell_uses_derived
+cell_picks
 cell_choices
 [ -n "${FRUIT+set}" ] || FRUIT="${FRUITS%%,*}"
 export FRUIT
