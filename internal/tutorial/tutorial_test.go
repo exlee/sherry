@@ -27,7 +27,7 @@ func TestTopicsAreValidNotebooks(t *testing.T) {
 			t.Errorf("%s: no %q line", topic.Name, tutorial.SummaryPrefix)
 		}
 
-		for i, cell := range notebook.Parse(topic.Source) {
+		for i, cell := range notebook.Load(topic.Source) {
 			if _, err := notebook.ParseMarker(cell.Marker); err != nil {
 				t.Errorf("%s cell %d: %v", topic.Name, i, err)
 			}

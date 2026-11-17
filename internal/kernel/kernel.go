@@ -287,7 +287,7 @@ func New(cfg Config, src string) *Kernel {
 		queue:  map[*cell]bool{},
 	}
 
-	for _, raw := range notebook.Parse(src) {
+	for _, raw := range notebook.Load(src) {
 		k.cells = append(k.cells, k.newCell(CellInput{Marker: raw.Marker, Body: raw.Body}))
 	}
 
@@ -402,7 +402,12 @@ func (k *Kernel) Save(inputs []CellInput) error {
 	snap := k.snapshot()
 	k.cfg.Emit(Event{Type: EventNotebook, Notebook: &snap})
 
-	return writeAtomic(k.cfg.Path, notebook.Format(notebook.Spaced(raw)))
+	src, err := notebook.Save(raw)
+	if err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+
+	return writeAtomic(k.cfg.Path, src)
 }
 
 // Run queues a cell. A PTY cell starts at once.

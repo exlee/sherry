@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"axk.sh/sherry/internal/kernel"
+	"axk.sh/sherry/internal/notebook"
 	"axk.sh/sherry/internal/runner"
 )
 
@@ -170,8 +171,19 @@ func TestSaveKeepsOutputs(t *testing.T) {
 	}
 
 	saved, err := os.ReadFile(k.Snapshot().File)
-	if err != nil || !strings.HasPrefix(string(saved), reactiveNotebook) || !strings.Contains(string(saved), "echo extra") {
-		t.Fatalf("saved %q (%v)", saved, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loaded := notebook.Load(string(saved))
+	if len(loaded) != len(inputs) {
+		t.Fatalf("saved %q loads %d cells, want %d", saved, len(loaded), len(inputs))
+	}
+
+	for i, input := range inputs {
+		if loaded[i].Marker != input.Marker || notebook.Canonical(loaded[i].Body) != notebook.Canonical(input.Body) {
+			t.Fatalf("cell %d loads as %+v, want %+v", i, loaded[i], input)
+		}
 	}
 
 	for _, view := range k.Snapshot().Cells {

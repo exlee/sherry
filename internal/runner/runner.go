@@ -214,7 +214,7 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 		filepath.Join(dir, "last"):         spec.Last,
 		filepath.Join(dir, "cond.sh"):      spec.Cond,
 		filepath.Join(bodyDir, "setup.sh"): spec.Setup,
-		filepath.Join(bodyDir, name+".sh"): spec.Body,
+		filepath.Join(bodyDir, name+".sh"): cellScript(spec.Body),
 		filepath.Join(dir, "driver.sh"):    driverScript(name),
 	}
 
@@ -326,9 +326,20 @@ if [ -s "$` + EnvDir + `/cond.sh" ] && ! ( source "$` + EnvDir + `/cond.sh" ) </
 fi
 __sherry_snap "$` + EnvDir + `/before"
 trap '__sherry_rc=$?; __sherry_snap "$` + EnvDir + `/after"; exit $__sherry_rc' EXIT
-: "$(< "$` + EnvDir + `/last")"
 source "$` + EnvDir + `/cells/` + name + `.sh"
+` + cellFunc + `
 `
+}
+
+// cellFunc is the function that holds the cell body. A cell runs as a
+// function call, as in the script that sherry saves, so declare and local
+// make function-local variables in both.
+const cellFunc = "__sherry_cell"
+
+// cellScript wraps body in cellFunc. The `:` line sets $_ to the stdout of
+// the previous cell and keeps an empty body valid.
+func cellScript(body string) string {
+	return cellFunc + "() {\n: \"$(< \"$" + EnvDir + "/last\")\"\n" + body + "\n}\n"
 }
 
 // Write sends input to a PTY cell. Pipe cells have no input.
