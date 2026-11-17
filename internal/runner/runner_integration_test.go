@@ -317,3 +317,47 @@ func TestCancelPTYJob(t *testing.T) {
 		t.Fatalf("cancelled PTY cell did not return; output %q", output.text(runner.Terminal))
 	}
 }
+
+// TestShowGatesBody checks that the Show test sees widgets, env and restored
+// outputs, that the body runs exactly when the test succeeds, and that the
+// test leaves no state behind.
+func TestShowGatesBody(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		const role = "devops"
+
+		roles := []string{role, "admin", ""}
+		widget := rapid.SampledFrom(roles).Draw(rt, "widget")
+		env := rapid.SampledFrom(roles).Draw(rt, "env")
+		restored := rapid.SampledFrom(roles).Draw(rt, "restored")
+
+		first, _ := run(t, runner.Spec{Name: "first", Body: "v_prev=" + strconv.Quote(restored)})
+		show := `v_probe=1; [[ $ROLE == devops && $v_env == devops && $v_prev == devops ]]`
+
+		result, output := run(t, runner.Spec{
+			Name:    "gated",
+			Widgets: map[string]string{"ROLE": widget},
+			Env:     []string{"v_env=" + env},
+			Restore: first.Delta,
+			Show:    show,
+			Body:    `echo ran; v_out=1`,
+		})
+
+		visible := widget == role && env == role && restored == role
+		if result.Hidden == visible {
+			rt.Fatalf("hidden=%v for widget=%q env=%q restored=%q", result.Hidden, widget, env, restored)
+		}
+
+		ran := strings.TrimSpace(output.text(runner.Stdout)) == "ran"
+		if ran != visible {
+			rt.Fatalf("body ran=%v, visible=%v (stderr %q)", ran, visible, output.text(runner.Stderr))
+		}
+
+		for _, key := range result.Delta.Keys() {
+			if key.Name == "v_probe" {
+				rt.Fatalf("show test leaked %s", key.Name)
+			}
+		}
+	})
+}

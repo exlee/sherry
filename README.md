@@ -10,7 +10,7 @@ sherry tutorial widgets     # open a copy of a tutorial notebook
 ```
 
 Tutorials: `basics` (cells, setup, outputs), `widgets`, `ui` (forms, links,
-HTML) and `pty` (terminal cells). A tutorial is copied to a temporary
+HTML), `pty` (terminal cells) and `audience` (tags and show conditions). A tutorial is copied to a temporary
 directory, or to `-out FILE`, and its cells run on start.
 
 The Play button in `sherry edit` switches between editing and playing. Play
@@ -50,6 +50,28 @@ Every run is a fresh bash process in the notebook directory. Before the
 body runs, sherry exports the widget values, sources the setup cells and
 restores the variables and functions that earlier cells set. `$_` holds
 the stdout of the previous cell, without trailing newlines.
+
+## Tags and show conditions
+
+```bash
+# %% cell: who
+# @select ROLE options=devops,vendor-admin
+
+# %% cell: deploy tags=devops,sre show='[[ $ROLE == devops ]]'
+```
+
+`tags=` is a comma-separated list. The page header has a button per tag.
+With tags selected, the page shows only the cells that have a selected tag;
+cells without tags always show. The selection is in the URL hash, for
+example `#tags=devops`, so a link can carry it.
+
+`show=` is a bash test. It runs before the body, in a subshell, after the
+widgets, setup cells and earlier outputs are loaded. It also sees the
+environment of sherry (`ROLE=devops sherry play file.sh`). When the test
+fails, the body does not run, the cell is `hidden` and later cells get no
+outputs from it. Play mode hides such cells; edit mode dims them. The
+variables that the test reads rerun the cell like any other input. PTY
+cells get a check without a body when their inputs change.
 
 ## Reactivity
 

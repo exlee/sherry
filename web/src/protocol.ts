@@ -2,7 +2,7 @@
 // internal/server.
 
 export type Kind = "cell" | "setup" | "pty";
-export type Status = "idle" | "queued" | "running" | "done" | "failed" | "stale" | "cancelled";
+export type Status = "idle" | "queued" | "running" | "done" | "failed" | "stale" | "cancelled" | "hidden";
 export type Stream = "stdout" | "stderr" | "pty";
 
 export interface Header {
@@ -53,6 +53,7 @@ export interface CellView {
   marker: string;
   body: string;
   header: Header;
+  tags: string[] | null;
   headerError?: string;
   widgets: Widget[] | null;
   widgetErrors?: { line: number; error: string }[] | null;

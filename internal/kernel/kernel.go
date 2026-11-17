@@ -35,6 +35,9 @@ const (
 	StatusFailed    Status = "failed"
 	StatusStale     Status = "stale"
 	StatusCancelled Status = "cancelled"
+	// StatusHidden marks a cell whose show test failed. Its body did not run
+	// and it has no outputs.
+	StatusHidden Status = "hidden"
 )
 
 // EventType names a kernel event.
@@ -147,6 +150,7 @@ type CellView struct {
 	Marker       string                 `json:"marker"`
 	Body         string                 `json:"body"`
 	Header       notebook.Header        `json:"header"`
+	Tags         []string               `json:"tags"`
 	HeaderError  string                 `json:"headerError,omitempty"`
 	Widgets      []notebook.Widget      `json:"widgets"`
 	WidgetErrors []notebook.WidgetError `json:"widgetErrors,omitempty"`
@@ -189,6 +193,13 @@ type cell struct {
 	stdout   string
 	logBytes int
 	run      *activeRun
+	// show is the analysis of the show test; its inputs rerun the cell.
+	show shellast.Analysis
+	// hidden is set while the last show test failed.
+	hidden bool
+	// probes counts the visibility probes of a PTY cell; only the latest
+	// one applies.
+	probes int
 }
 
 func (c *cell) kind() notebook.Kind { return c.view.Header.Kind }
@@ -217,6 +228,16 @@ func (c *cell) setSource(marker, body string) {
 	}
 
 	c.view.Header = header
+	c.view.Tags = header.Tags()
+
+	c.show = shellast.Analysis{}
+	if show := header.Show(); show != "" {
+		c.show = shellast.Analyze(show)
+		if c.show.Err != "" && c.view.HeaderError == "" {
+			c.view.HeaderError = notebook.ShowAttr + ": " + c.show.Err
+		}
+	}
+
 	c.view.Widgets, c.view.WidgetErrors = notebook.ParseWidgets(body)
 	c.view.Analysis = shellast.Analyze(body)
 }
@@ -417,6 +438,8 @@ func (k *Kernel) RunAll() {
 		if c.kind() == notebook.KindCell && c.runnable() {
 			k.schedule(c)
 		}
+
+		k.probe(c)
 	}
 
 	k.signal()
@@ -603,8 +626,8 @@ func (k *Kernel) nodes() []Node {
 		}
 
 		nodes[index] = Node{
-			Inputs: c.view.Analysis.Inputs,
-			Calls:  c.view.Analysis.Calls,
+			Inputs: slices.Concat(c.view.Analysis.Inputs, c.show.Inputs),
+			Calls:  slices.Concat(c.view.Analysis.Calls, c.show.Calls),
 			Auto:   c.kind() == notebook.KindCell && c.runnable(),
 		}
 	}
@@ -675,8 +698,80 @@ func (k *Kernel) propagate(from int, changed []capture.Key, everything bool) {
 	for _, index := range stale {
 		if c := k.cells[index]; c.run == nil {
 			k.setStatus(c, StatusStale)
+			k.probe(c)
 		}
 	}
+}
+
+// hide drops the outputs of c after a failed show test, so later cells run
+// as if c were not in the notebook.
+func (k *Kernel) hide(c *cell, index int) {
+	var changed []capture.Key
+	if c.hasDelta {
+		changed = c.delta.Keys()
+	}
+
+	wasHidden := c.hidden
+	c.hidden = true
+	c.delta = capture.Delta{Set: map[capture.Key]string{}}
+	c.hasDelta = false
+	c.view.Exit = nil
+	c.view.Outputs = []OutputVar{}
+
+	k.setStatus(c, StatusHidden)
+
+	if len(changed) > 0 {
+		k.propagate(index, changed, false)
+	}
+
+	if c.stdout != "" || !wasHidden {
+		c.stdout = ""
+
+		k.propagateLast(index)
+
+		if k.cfg.Shell.Assoc {
+			k.propagate(index, []capture.Key{CellKey}, false)
+		}
+	}
+}
+
+// probe checks the show test of an idle PTY cell, which never runs on its
+// own, with an empty body.
+func (k *Kernel) probe(c *cell) {
+	if c.kind() != notebook.KindPTY || c.view.Header.Show() == "" || !c.runnable() || c.run != nil {
+		return
+	}
+
+	c.probes++
+	probe := c.probes
+	spec := k.spec(c, runner.Size{})
+	spec.PTY = false
+	spec.Body = ""
+
+	k.wg.Go(func() {
+		proc, err := k.cfg.Start(k.ctx, spec, func(runner.Stream, []byte) {})
+		if err != nil {
+			return
+		}
+
+		result := proc.Wait()
+
+		k.mu.Lock()
+		defer k.mu.Unlock()
+
+		_, index, err := k.find(c.view.ID)
+		if err != nil || c.run != nil || c.probes != probe {
+			return
+		}
+
+		switch {
+		case result.Hidden:
+			k.hide(c, index)
+		case c.hidden:
+			c.hidden = false
+			k.setStatus(c, StatusIdle)
+		}
+	})
 }
 
 func (k *Kernel) worker() {
@@ -802,6 +897,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		Widgets: k.copyValues(),
 		Name:    c.view.Header.Name,
 		Body:    c.view.Body,
+		Show:    c.view.Header.Show(),
 		PTY:     c.kind() == notebook.KindPTY,
 		Size:    size,
 		Restore: capture.Delta{Set: map[capture.Key]string{}},
@@ -821,7 +917,10 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		}
 
 		spec.Last = other.stdout
-		spec.Cells[other.name()] = other.stdout
+
+		if !other.hidden {
+			spec.Cells[other.name()] = other.stdout
+		}
 
 		if other.hasDelta {
 			spec.Restore = spec.Restore.Then(other.delta)
@@ -912,6 +1011,13 @@ func (k *Kernel) finish(c *cell, run *activeRun, result runner.Result) {
 		return
 	}
 
+	if result.Hidden {
+		k.hide(c, index)
+
+		return
+	}
+
+	c.hidden = false
 	exit := result.Exit
 	c.view.Exit = &exit
 

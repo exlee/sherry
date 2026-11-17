@@ -104,6 +104,8 @@ export class Cell {
   view: CellView;
   private readonly marker = document.createElement("input");
   private readonly status = document.createElement("span");
+  private readonly tagList = document.createElement("span");
+  private tagsKey = "";
   private readonly inputs = document.createElement("div");
   private readonly outputs = document.createElement("div");
   private readonly errors = document.createElement("div");
@@ -133,6 +135,7 @@ export class Cell {
     this.marker.value = view.marker.replace(/\r?\n$/, "");
     this.marker.addEventListener("input", () => host.changed());
     this.status.className = "status";
+    this.tagList.className = "cell-tags";
     this.runButton = button("▶", `Run (${display("Mod-Enter", isMac(navigator.platform))})`, () => host.run(this), "btn run");
     const tools = document.createElement("div");
     tools.className = "cell-tools";
@@ -143,7 +146,7 @@ export class Cell {
       button("+", "Add cell below", () => host.addAfter(this)),
       button("✕", "Delete cell (click twice)", () => this.armDelete()),
     );
-    head.append(this.runButton, this.marker, this.status, tools);
+    head.append(this.runButton, this.marker, this.tagList, this.status, tools);
 
     const deps = document.createElement("div");
     deps.className = "deps";
@@ -192,6 +195,15 @@ export class Cell {
     this.replay(view);
   }
 
+  get tags(): string[] {
+    return this.view.tags ?? [];
+  }
+
+  // setFiltered hides the cell when the tag filter leaves it out.
+  setFiltered(out: boolean): void {
+    this.root.classList.toggle("filtered-out", out);
+  }
+
   get id(): string {
     return this.view.id;
   }
@@ -224,6 +236,7 @@ export class Cell {
     }
     this.renderStatus();
     this.renderErrors();
+    this.renderTags();
     if (kind === "pty" && !this.terminal) this.ensureTerminal();
   }
 
@@ -367,6 +380,13 @@ export class Cell {
     const { status, exit } = this.view;
     this.root.dataset.status = status;
     this.status.textContent = exit !== undefined && status !== "running" ? `${status} · exit ${exit}` : status;
+  }
+
+  private renderTags(): void {
+    const key = this.tags.join("\n");
+    if (key === this.tagsKey) return;
+    this.tagsKey = key;
+    this.tagList.replaceChildren(...this.tags.map((tag) => chip(tag, "tag")));
   }
 
   private renderErrors(): void {

@@ -5,6 +5,7 @@ import { bashWarning } from "./bash.ts";
 import { Cell, type CellHost } from "./cell.ts";
 import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Scope } from "./shortcuts.ts";
 import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
+import { allTags, formatHash, parseHash, shown } from "./tags.ts";
 import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
@@ -78,6 +79,9 @@ class App implements CellHost {
   private play = false;
   // Locked: `sherry play` serves the page; the mode cannot change.
   private locked = false;
+  private readonly tagFilter = document.getElementById("tag-filter") as HTMLElement;
+  // Selected tags; empty shows every cell.
+  private selected = parseHash(location.hash);
 
   start(): void {
     this.modeButton.addEventListener("click", () => this.setPlay(!this.play));
@@ -99,6 +103,10 @@ class App implements CellHost {
     window.addEventListener("resize", () => this.scheduleSpy());
     // Markdown blocks render on their own schedule; see blocks.ts.
     this.list.addEventListener(MARKDOWN_RENDERED, () => this.scheduleOutline());
+    window.addEventListener("hashchange", () => {
+      this.selected = parseHash(location.hash);
+      this.renderFilter();
+    });
     this.connect();
   }
 
@@ -157,6 +165,7 @@ class App implements CellHost {
       marker,
       body,
       header: { kind: "cell", name: "", attrs: {} },
+      tags: [],
       widgets: [],
       analysis: { inputs: [], assigns: [], functions: [], calls: [], statements: 0 },
       status: "idle",
@@ -463,6 +472,7 @@ class App implements CellHost {
   // renderDeps refreshes the dependency chips and the outline.
   private renderDeps(): void {
     this.scheduleOutline();
+    this.renderFilter();
     const known = new Set<string>();
     const funcs = new Set<string>();
     for (const cell of this.cells) {
@@ -474,6 +484,30 @@ class App implements CellHost {
       for (const name of produced.vars) known.add(name);
       for (const name of produced.funcs) funcs.add(name);
     }
+  }
+
+  // renderFilter draws a toggle per tag and hides the cells that the
+  // selection leaves out. Selected tags that no cell has stay listed, so a
+  // link keeps working while the notebook changes.
+  private renderFilter(): void {
+    const tags = allTags([...this.cells.map((cell) => cell.tags), [...this.selected]]);
+    this.tagFilter.hidden = tags.length === 0;
+    this.tagFilter.replaceChildren(
+      ...tags.map((tag) => {
+        const node = Object.assign(document.createElement("button"), { type: "button", className: "btn tag-toggle", textContent: tag });
+        node.setAttribute("aria-pressed", String(this.selected.has(tag)));
+        node.title = `Show only the cells tagged ${tag}`;
+        node.addEventListener("click", () => this.toggleTag(tag));
+        return node;
+      }),
+    );
+    for (const cell of this.cells) cell.setFiltered(!shown(cell.tags, this.selected));
+  }
+
+  private toggleTag(tag: string): void {
+    if (!this.selected.delete(tag)) this.selected.add(tag);
+    history.replaceState(null, "", location.pathname + location.search + formatHash(location.hash, this.selected));
+    this.renderFilter();
   }
 
   // scheduleOutline rebuilds the outline once per frame.

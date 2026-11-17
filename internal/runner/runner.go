@@ -1,7 +1,7 @@
 // Package runner runs one cell in a fresh bash process.
 //
 // The driver script exports the widget values, sources the setup cell,
-// restores the outputs of the earlier cells, snapshots the state, sources
+// restores the outputs of the earlier cells, checks the Show test, snapshots the state, sources
 // the cell body and snapshots the state again on exit. The difference of the
 // two snapshots is the output of the cell.
 package runner
@@ -99,6 +99,10 @@ type Spec struct {
 	// Name labels the cell in bash error messages.
 	Name string
 	Body string
+	// Show is a bash test that runs after the restore, in a subshell. When it
+	// fails, the body does not run and the result is Hidden. Empty means the
+	// cell always runs.
+	Show string
 	PTY  bool
 	Size Size
 }
@@ -106,6 +110,8 @@ type Spec struct {
 // Result is the outcome of a run.
 type Result struct {
 	Exit int
+	// Hidden is set when the Show test failed. The body did not run.
+	Hidden bool
 	// Delta is the change that the cell body made to the shell state.
 	Delta capture.Delta
 	// CaptureErr is set when the state could not be read back, for example
@@ -206,6 +212,7 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 		filepath.Join(dir, "restore.sh"):   spec.Restore.Script(),
 		filepath.Join(dir, "cellmap.sh"):   cells,
 		filepath.Join(dir, "last"):         spec.Last,
+		filepath.Join(dir, "show.sh"):      spec.Show,
 		filepath.Join(bodyDir, "setup.sh"): spec.Setup,
 		filepath.Join(bodyDir, name+".sh"): spec.Body,
 		filepath.Join(dir, "driver.sh"):    driverScript(name),
@@ -299,6 +306,9 @@ func DetectBash(ctx context.Context, bash string) (BashInfo, error) {
 	return ParseBashVersion(string(out)), nil
 }
 
+// hiddenFile is the file in the run directory that marks a failed Show test.
+const hiddenFile = "hidden"
+
 // driverScript is the script that bash runs. The cell body is sourced so
 // that `return` ends the cell and errors name the cell file. The `:` line
 // right before the body sets $_ to the stdout of the previous cell.
@@ -310,6 +320,10 @@ source "$` + EnvDir + `/widgets.sh"
 source "$` + EnvDir + `/cells/setup.sh"
 source "$` + EnvDir + `/restore.sh"
 source "$` + EnvDir + `/cellmap.sh"
+if [ -s "$` + EnvDir + `/show.sh" ] && ! ( source "$` + EnvDir + `/show.sh" ) </dev/null >/dev/null 2>&1; then
+  : > "$` + EnvDir + `/` + hiddenFile + `"
+  exit 0
+fi
 __sherry_snap "$` + EnvDir + `/before"
 trap '__sherry_rc=$?; __sherry_snap "$` + EnvDir + `/after"; exit $__sherry_rc' EXIT
 : "$(< "$` + EnvDir + `/last")"
@@ -358,6 +372,13 @@ func (p *Proc) Wait() Result {
 	}
 
 	result := Result{Exit: exitCode(err)}
+
+	if _, err := os.Stat(filepath.Join(p.dir, hiddenFile)); err == nil {
+		result.Hidden = true
+		result.Delta = capture.Delta{Set: map[capture.Key]string{}}
+
+		return result
+	}
 
 	before, beforeErr := readSnapshot(filepath.Join(p.dir, "before"))
 	after, afterErr := readSnapshot(filepath.Join(p.dir, "after"))

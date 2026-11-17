@@ -54,7 +54,7 @@ func (r recorder) waitIdle(t *testing.T, want ...string) map[string]int {
 			switch event.Status {
 			case kernel.StatusRunning:
 				runs[event.Cell]++
-			case kernel.StatusDone, kernel.StatusFailed:
+			case kernel.StatusDone, kernel.StatusFailed, kernel.StatusHidden:
 				delete(pending, event.Cell)
 			default:
 			}
@@ -274,4 +274,73 @@ func TestCellMapReader(t *testing.T) {
 	}
 
 	check()
+}
+
+const audienceNotebook = `# %% cell: role
+# @select ROLE options=devops,vendor default=devops
+# %% cell: ops tags=devops show='[[ $ROLE == devops ]]'
+OPS=1
+echo ops
+# %% cell: after
+echo "ops=${OPS:-none}"
+# %% pty: shell tags=vendor show='[[ $ROLE == vendor ]]'
+bash
+`
+
+// waitStatus reads events until cell id has status in the snapshot.
+func (r recorder) waitStatus(t *testing.T, k *kernel.Kernel, id string, want kernel.Status) {
+	t.Helper()
+
+	for status(k.Snapshot(), id) != want {
+		select {
+		case <-r.events:
+		case <-t.Context().Done():
+			t.Fatalf("cell %s never reached %s", id, want)
+		}
+	}
+}
+
+func status(snap kernel.Snapshot, id string) kernel.Status {
+	for _, cell := range snap.Cells {
+		if cell.ID == id {
+			return cell.Status
+		}
+	}
+
+	return ""
+}
+
+// TestShowFollowsWidget checks that a widget change hides and shows cells,
+// that a hidden cell passes no outputs on, and that PTY cells get probed.
+func TestShowFollowsWidget(t *testing.T) {
+	t.Parallel()
+
+	k, rec := openSource(t, audienceNotebook)
+	cell := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cell["ops"], cell["after"])
+
+	snap := k.Snapshot()
+	if status(snap, cell["ops"]) != kernel.StatusDone || !strings.Contains(logText(snap, cell["after"]), "ops=1") {
+		t.Fatalf("visible run: ops %s, after %q", status(snap, cell["ops"]), logText(snap, cell["after"]))
+	}
+
+	rec.waitStatus(t, k, cell["shell"], kernel.StatusHidden)
+
+	if err := k.SetWidget("ROLE", "vendor"); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.waitIdle(t, cell["ops"], cell["after"])
+	rec.waitStatus(t, k, cell["shell"], kernel.StatusIdle)
+
+	snap = k.Snapshot()
+	if status(snap, cell["ops"]) != kernel.StatusHidden || logText(snap, cell["ops"]) != "" {
+		t.Fatalf("ops %s with log %q, want hidden and empty", status(snap, cell["ops"]), logText(snap, cell["ops"]))
+	}
+
+	if got := logText(snap, cell["after"]); !strings.Contains(got, "ops=none") {
+		t.Fatalf("after printed %q, want no OPS from the hidden cell", got)
+	}
 }

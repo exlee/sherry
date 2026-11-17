@@ -32,8 +32,15 @@ func Kinds() []Kind {
 // MarkerPrefix opens every marker line that Format writes.
 const MarkerPrefix = "# %%"
 
-// TypeAttr is the marker attribute that overrides the kind prefix.
-const TypeAttr = "type"
+// Marker attributes.
+const (
+	// TypeAttr overrides the kind prefix.
+	TypeAttr = "type"
+	// TagsAttr is a comma-separated list of tags. The page filters cells by tag.
+	TagsAttr = "tags"
+	// ShowAttr is a bash test. The cell runs and shows only when it succeeds.
+	ShowAttr = "show"
+)
 
 // Errors for marker parsing.
 var (
@@ -58,6 +65,31 @@ type Header struct {
 	Kind  Kind              `json:"kind"`
 	Name  string            `json:"name"`
 	Attrs map[string]string `json:"attrs"`
+}
+
+// Tags returns the tags of the header in order, without blanks and
+// duplicates.
+func (h Header) Tags() []string {
+	tags := []string{}
+
+	for tag := range strings.SplitSeq(h.Attrs[TagsAttr], ",") {
+		tag = strings.TrimSpace(tag)
+		if tag != "" && !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+
+	return tags
+}
+
+// Show returns the visibility condition, or "" when the cell always shows.
+// Setup cells have no condition: they run before every cell.
+func (h Header) Show() string {
+	if h.Kind == KindSetup {
+		return ""
+	}
+
+	return strings.TrimSpace(h.Attrs[ShowAttr])
 }
 
 // IsMarker reports whether line (without its newline) opens a cell.

@@ -134,6 +134,14 @@ select, input, textarea {
 .cell[data-status="done"] { border-left-color: var(--success); }
 .cell[data-status="failed"], .cell[data-status="cancelled"] { border-left-color: var(--danger); }
 .cell[data-status="stale"] { border-left-color: var(--warning); }
+.cell[data-status="hidden"] { border-left-style: dashed; opacity: 0.55; }
+.cell.filtered-out,
+[data-mode="play"] .cell[data-status="hidden"] { display: none; }
+.cell-tags { display: inline-flex; gap: 4px; }
+.chip.tag { color: var(--accent); }
+#tag-filter { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+#tag-filter[hidden] { display: none; }
+.tag-toggle[aria-pressed="true"] { background: var(--accent); color: var(--surface); border-color: var(--accent); }
 .cell.delete-armed { outline: 2px solid var(--danger); }
 
 .cell-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }

@@ -2,6 +2,7 @@ package notebook_test
 
 import (
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -279,4 +280,66 @@ func BenchmarkParse(b *testing.B) {
 			_, _ = notebook.ParseWidgets(cell.Body)
 		}
 	}
+}
+
+// TestTagsRoundTrip checks that tags written into a marker come back in
+// order, without blanks and duplicates.
+func TestTagsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		tags := rapid.SliceOfN(rapid.StringMatching(`[a-z-]{0,6}`), 0, 6).Draw(t, "tags")
+		header := notebook.Header{Kind: notebook.KindCell, Name: "x", Attrs: map[string]string{notebook.TagsAttr: strings.Join(tags, " , ")}}
+
+		marker, err := notebook.FormatMarker(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		parsed, err := notebook.ParseMarker(marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var want []string
+		for _, tag := range tags {
+			if tag != "" && !slices.Contains(want, tag) {
+				want = append(want, tag)
+			}
+		}
+
+		if got := parsed.Tags(); !slices.Equal(got, want) {
+			t.Fatalf("tags %q, want %q", got, want)
+		}
+	})
+}
+
+// TestShowRoundTrip checks that a bash condition survives the marker and
+// that setup cells never get one.
+func TestShowRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		show := rapid.SampledFrom([]string{`[[ $ROLE == devops ]]`, `test -n "$X" && [ "$Y" != 'a b' ]`, `true`}).Draw(t, "show")
+		kind := rapid.SampledFrom(notebook.Kinds()).Draw(t, "kind")
+
+		marker, err := notebook.FormatMarker(notebook.Header{Kind: kind, Attrs: map[string]string{notebook.ShowAttr: show}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		parsed, err := notebook.ParseMarker(marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := show
+		if kind == notebook.KindSetup {
+			want = ""
+		}
+
+		if got := parsed.Show(); got != want {
+			t.Fatalf("show %q, want %q (marker %q)", got, want, marker)
+		}
+	})
 }

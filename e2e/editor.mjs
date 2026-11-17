@@ -242,6 +242,26 @@ try {
   await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
   await waitFor(cdp, sessionId, shown(".cm-editor"), "edit page toggled back to edit");
 
+  // Tags and show conditions: a role widget hides cells in play mode, and the
+  // tag filter hides tagged cells and keeps the selection in the URL.
+  const audienceURL = await tutorial("audience");
+  await navigate(audienceURL);
+  const cellBy = (name) => `[...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.includes(${JSON.stringify(`cell: ${name} `)}))`;
+  const statusOf = (name, status) => `${cellBy(name)}?.dataset.status === ${JSON.stringify(status)}`;
+  const visible = (name) => `${cellBy(name)}?.offsetParent !== null`;
+  await waitFor(cdp, sessionId, `${statusOf("cluster", "done")} && ${statusOf("vendor", "done")} && ${statusOf("env-only", "hidden")}`, "show conditions ran: role cells done, env-only hidden");
+  await waitFor(cdp, sessionId, visible("env-only"), "edit mode keeps the hidden cell on the page");
+  await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
+  await waitFor(cdp, sessionId, `!${visible("env-only")} && ${visible("cluster")}`, "play mode drops the hidden cell");
+  await cdp.send("Runtime.evaluate", {
+    expression: `(() => { const s = document.querySelector('.widgets select'); s.value = "vendor-admin"; s.dispatchEvent(new Event("change", { bubbles: true })); s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+  }, sessionId);
+  await waitFor(cdp, sessionId, `${statusOf("cluster", "hidden")} && !${visible("cluster")} && ${visible("vendor")}`, "role change hid the devops cell");
+  await waitFor(cdp, sessionId, text("NAMESPACE=unset"), "the hidden cell passed no outputs on");
+  await cdp.send("Runtime.evaluate", { expression: `[...document.querySelectorAll("#tag-filter button")].find((b) => b.textContent === "devops").click()` }, sessionId);
+  await waitFor(cdp, sessionId, `!${visible("vendor")} && ${visible("done")} && new URLSearchParams(location.hash.slice(1)).get("tags") === "devops"`, "tag filter hid other tags, kept untagged cells, set the URL");
+  await screenshot("audience");
+
   const playURL = await start(sherryBin, ["play", "--no-open", "--run", join(dir, "widgets.sh")], /http:\/\/\S+/, "stdout");
   await navigate(playURL);
   await waitFor(cdp, sessionId, `${playView} && !${shown("#mode")}`, "sherry play: code hidden, no edit toggle");
