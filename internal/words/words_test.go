@@ -98,3 +98,29 @@ func FuzzSplit(f *testing.F) {
 		}
 	})
 }
+
+// TestSplitRawKeepsExpansions checks that SplitRaw returns a word with an
+// expansion as its shell text, and literal words as their value.
+func TestSplitRawKeepsExpansions(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		name := rapid.StringMatching(`[A-Za-z_][A-Za-z0-9_]{0,8}`).Draw(t, "name")
+		form := rapid.SampledFrom([]string{"$%s", "${%s}", "\"$%s\"", "x=$%s", "x=\"a,${%s:-b}\"", "\"$(echo $%s)\""}).Draw(t, "form")
+		first := rapid.StringMatching(`[a-z]{1,6}`).Draw(t, "first")
+		word := strings.ReplaceAll(form, "%s", name)
+
+		got, err := words.SplitRaw(first + " " + word)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("SplitRaw: %+v, %v", got, err)
+		}
+
+		if !got[0].Literal || got[0].Value != first || got[0].Raw != first {
+			t.Fatalf("literal word %+v", got[0])
+		}
+
+		if got[1].Literal || got[1].Raw != word {
+			t.Fatalf("expansion word %+v, want raw %q", got[1], word)
+		}
+	})
+}

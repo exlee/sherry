@@ -136,16 +136,37 @@ variable.
 
 ```
 # @slider   NAME min=0 max=100 step=1 default=10 label="Text"
-# @number   NAME min= max= step= default=
-# @text     NAME default=
-# @textarea NAME default=
-# @select   NAME options=a,b,c default=b
+# @number   NAME min= max= step= default= placeholder=
+# @text     NAME default= placeholder=
+# @textarea NAME default= placeholder=
+# @select   NAME options=a,b,c default=b placeholder=
 # @checkbox NAME default=false        # value is true or false
 ```
+
+Every widget takes `label=` and `validate=`. The widgets show above the
+code of the cell.
 
 A widget without `default=` has no value until the user sets it, and the
 cells that read it wait. Text inputs without a value send on Enter or
 blur only. The saved main block sets only the declared defaults.
+
+An attribute value can read variables: `options="$OPTIONS"`,
+`default="${OPTIONS%%,*}"`, `label="Size for $NAME"`. Before the cell runs,
+bash expands the value with the setup cells, the earlier outputs, the
+widget values and the environment. Until then the widget has no value, and
+the cells that read it wait. A change in a variable that an attribute reads
+reruns the cell and updates the widget. In the saved script, such a default
+is set right before the call of the cell.
+
+`validate=` is bash code that checks a new value before the widget takes
+it. The code sees the new value in `$NAME`, runs in the environment of the
+cell, and runs again on every change. A non-zero exit status rejects the
+value, and the output of the code shows under the widget. Quote the code
+with single quotes, so that its variables expand when the check runs:
+
+```
+# @text PORT default=8080 validate='[[ $PORT =~ ^[0-9]+$ ]] || { echo "not a number"; false; }'
+```
 
 ## UI from bash
 
@@ -157,20 +178,9 @@ sherry ui link URL [LABEL]
 sherry ui html '<b>hi</b>'        # or HTML on standard input
 ```
 
-`sherry ui text_input` shows a text input and prints the name of a variable
-that the editor exports with the typed value, or the default. Read the value
-with `${!NAME}` in a later cell. Typing reruns the cells that read the name;
-the cell of the input does not rerun. The name is `REF_<name>` with
-`name=`, or `REF_<hash of the arguments>`. It is the same outside the
-editor, so a script run elsewhere can get the value from the environment.
-
-```sh
-RESULT=$(sherry ui text_input [name=N] [label=L] [placeholder=P] [default=D])
-echo "${!RESULT}"                     # in a later cell
-```
-
-In the editor, `sherry ui` sends elements to the socket in `$SHERRY_SOCKET`
-instead of stdout, so elements show up also from inside `$(...)`.
+`sherry ui` writes the element to stdout. The element is output only: it
+does not set variables and does not rerun cells. Use widgets for input.
+An element inside `$(...)` goes to the variable, not to the output.
 
 ### Output modes
 

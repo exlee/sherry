@@ -14,7 +14,6 @@ import { WidgetPanel, type SetValue } from "./widgets.ts";
 import { isAnonymous } from "./anonymous.ts";
 import { conditionPassed } from "./condition.ts";
 import { statusText } from "./status.ts";
-import type { SetUIValue } from "./elements.ts";
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--keyword)" },
@@ -82,7 +81,8 @@ export interface CellHost {
   resize(cell: Cell, size: Size): void;
   save(): void;
   setValue: SetValue;
-  setUIValue: SetUIValue;
+  // invalidValues maps widget names to the message of a rejected value.
+  invalidValues(): Record<string, string>;
   theme(): Theme | undefined;
 }
 
@@ -194,11 +194,11 @@ export class Cell {
     });
     this.editor.dom.classList.add("editor");
 
-    this.widgets = new WidgetPanel(host.setValue);
+    this.widgets = new WidgetPanel(host.setValue, () => host.invalidValues());
     this.outputHost.className = "output-host";
     this.outputHost.append(this.text.root);
 
-    this.root.append(head, deps, this.errors, this.editor.dom, this.widgets.root, this.outputHost);
+    this.root.append(head, this.widgets.root, deps, this.errors, this.editor.dom, this.outputHost);
     this.update(view, values);
     this.replay(view);
   }
@@ -237,7 +237,7 @@ export class Cell {
     // Saves echo the notebook back on every edit. Rebuild only what changed,
     // or the page flickers and focused widgets lose focus.
     const widgets = view.widgets ?? [];
-    const widgetKey = JSON.stringify(widgets.map(({ type, name, attrs }) => [type, name, attrs]));
+    const widgetKey = JSON.stringify(widgets.map(({ type, name, attrs, pending }) => [type, name, attrs, pending]));
     if (widgetKey !== this.widgetKey) {
       this.widgetKey = widgetKey;
       this.widgets.render(widgets, values);
@@ -288,6 +288,9 @@ export class Cell {
 
   event(event: KernelEvent): void {
     switch (event.type) {
+      case "widgets":
+        this.update({ ...this.view, widgets: event.widgets ?? [], widgetErrors: event.widgetErrors ?? [] }, this.widgets.values);
+        break;
       case "clear":
         this.view.log = [];
         this.stale = true;
@@ -371,7 +374,7 @@ export class Cell {
       return;
     }
     if (data) this.text.write(stream === "stderr" ? "stderr" : "stdout", decodeBase64(data));
-    if (element) this.text.element(element, this.host.setUIValue);
+    if (element) this.text.element(element);
   }
 
   private ensureTerminal(): TerminalOutput {

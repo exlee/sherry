@@ -16,6 +16,10 @@ export interface Widget {
   type: "slider" | "number" | "text" | "textarea" | "select" | "checkbox";
   name: string;
   attrs: Record<string, string>;
+  // Attributes with an expansion, as shell text.
+  exprs?: Record<string, string>;
+  // Set while an expression has no value; the widget has no value either.
+  pending?: boolean;
   line: number;
 }
 
@@ -37,12 +41,10 @@ export interface OutputVar {
 }
 
 export interface UIElement {
-  kind: "form" | "link" | "html" | "text_input";
+  kind: "form" | "link" | "html";
   attrs: Record<string, string>;
   fields?: { name: string; value: string }[];
   body?: string;
-  id?: string;
-  value?: string;
 }
 
 export interface LogEntry {
@@ -73,6 +75,8 @@ export interface Snapshot {
   file: string;
   cells: CellView[];
   values: Record<string, string>;
+  // Widget names mapped to the message of a rejected value.
+  invalid?: Record<string, string> | null;
   bash: BashInfo;
 }
 
@@ -97,7 +101,7 @@ export interface Hello {
 }
 
 export interface KernelEvent {
-  type: "notebook" | "status" | "output" | "clear" | "values" | "error";
+  type: "notebook" | "status" | "output" | "clear" | "values" | "error" | "widgets";
   cell?: string;
   stream?: Stream;
   data?: string;
@@ -108,6 +112,9 @@ export interface KernelEvent {
   missing?: string[];
   notebook?: Snapshot;
   values?: Record<string, string>;
+  invalid?: Record<string, string> | null;
+  widgets?: Widget[] | null;
+  widgetErrors?: { line: number; error: string }[] | null;
   error?: string;
 }
 
@@ -122,7 +129,6 @@ export type ClientMessage =
   | { type: "runAll" }
   | { type: "stop"; cell: string }
   | { type: "widget"; name: string; value: string }
-  | { type: "uiValue"; name: string; value: string }
   | { type: "input"; cell: string; data: string }
   | { type: "resize"; cell: string; size: Size };
 

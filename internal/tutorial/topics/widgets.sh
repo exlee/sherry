@@ -39,6 +39,22 @@ cell_uses_derived() {
 echo "total: $TOTAL"
 }
 
+# %% cell: choices
+cell_choices() {
+FRUITS="apple,pear,plum"
+}
+
+# %% cell: pick
+cell_pick() {
+# Attribute values can read variables: FRUITS comes from the cell above.
+# Changing FRUITS updates the options and reruns this cell.
+# validate= is bash code that checks a new value. A failing exit status
+# rejects the value, and the output shows under the widget.
+# @select FRUIT  options="$FRUITS" default="${FRUITS%%,*}" label="Fruit"
+# @text   AMOUNT label="Amount" placeholder="a whole number" default=1 validate='[[ $AMOUNT =~ ^[0-9]+$ ]] || { echo "$AMOUNT is not a whole number"; false; }'
+echo "result: $AMOUNT x $FRUIT"
+}
+
 # %% main:
 [ -n "${COUNT+set}" ] || COUNT=5
 export COUNT
@@ -52,8 +68,14 @@ export NOTE
 export COLOR
 [ -n "${LOUD+set}" ] || LOUD=false
 export LOUD
+[ -n "${AMOUNT+set}" ] || AMOUNT=1
+export AMOUNT
 cell_inputs
 cell_uses_count
 cell_uses_flag
 cell_derived
 cell_uses_derived
+cell_choices
+[ -n "${FRUIT+set}" ] || FRUIT="${FRUITS%%,*}"
+export FRUIT
+cell_pick

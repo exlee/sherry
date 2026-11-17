@@ -129,6 +129,8 @@ func Save(cells []Cell) (string, error) {
 	for index, cell := range cells {
 		declared, _ := ParseWidgets(cell.Body)
 
+		var late strings.Builder
+
 		for _, widget := range declared {
 			if seen[widget.Name] || !words.IsIdent(widget.Name) {
 				continue
@@ -136,18 +138,27 @@ func Save(cells []Cell) (string, error) {
 
 			seen[widget.Name] = true
 
-			if !widget.HasDefault() {
+			value, ok, err := scriptDefault(widget)
+			if err != nil {
+				return "", err
+			}
+
+			if !ok {
 				continue
 			}
 
-			value, err := words.Quote(widget.Default())
-			if err != nil {
-				return "", fmt.Errorf("widget %s default: %w", widget.Name, err)
+			// Expressions read variables of earlier cells, so the default is
+			// set right before the cell runs.
+			target := &widgets
+			if len(widget.Exprs) > 0 {
+				target = &late
 			}
 
-			widgets.WriteString(`[ -n "${` + widget.Name + `+set}" ] || ` + widget.Name + "=" + value + "\n")
-			widgets.WriteString("export " + widget.Name + "\n")
+			target.WriteString(`[ -n "${` + widget.Name + `+set}" ] || ` + widget.Name + "=" + value + "\n")
+			target.WriteString("export " + widget.Name + "\n")
 		}
+
+		calls.WriteString(late.String())
 
 		if !wrapped(cell.Marker) {
 			out = append(out, cell)
@@ -181,4 +192,32 @@ func Save(cells []Cell) (string, error) {
 	out = append(out, Cell{Marker: MainMarker + "\n", Body: widgets.String() + calls.String()})
 
 	return Format(Spaced(out)), nil
+}
+
+// scriptDefault returns the shell word that sets the default of widget in
+// the saved script. ok is false when the widget has no default.
+func scriptDefault(widget Widget) (string, bool, error) {
+	if raw, ok := widget.Exprs[AttrDefault]; ok {
+		return raw, true, nil
+	}
+
+	def, ok := widget.Attrs[AttrDefault]
+
+	switch {
+	case len(widget.Exprs) == 0 && widget.HasDefault():
+		def, ok = widget.Default(), true
+	case len(widget.Exprs) == 0:
+		ok = false
+	}
+
+	if !ok {
+		return "", false, nil
+	}
+
+	value, err := words.Quote(def)
+	if err != nil {
+		return "", false, fmt.Errorf("widget %s default: %w", widget.Name, err)
+	}
+
+	return value, true, nil
 }

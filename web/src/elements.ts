@@ -1,7 +1,6 @@
 // Rendering of the UI elements that `sherry ui` emits.
 
 import type { UIElement } from "./protocol.ts";
-import { TYPING_DELAY } from "./widgets.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -10,10 +9,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return node;
 }
 
-// SetUIValue sends the new value of a `sherry ui` input to the kernel.
-export type SetUIValue = (id: string, value: string) => void;
-
-export function renderElement(element: UIElement, setValue?: SetUIValue): HTMLElement {
+export function renderElement(element: UIElement): HTMLElement {
   switch (element.kind) {
     case "form":
       return renderForm(element);
@@ -24,8 +20,6 @@ export function renderElement(element: UIElement, setValue?: SetUIValue): HTMLEl
       link.rel = "noopener noreferrer";
       return link;
     }
-    case "text_input":
-      return renderTextInput(element, setValue);
     case "html": {
       const frame = el("iframe", "ui-html");
       // No allow-same-origin: the HTML cannot reach the editor or its socket.
@@ -100,28 +94,3 @@ async function sendFetch(form: HTMLFormElement, result: HTMLElement): Promise<vo
   }
 }
 
-// renderTextInput shows a text input. Typing sends the value after a pause;
-// the kernel then reruns the cell. Without an ID nobody reads the value, so
-// the input is read-only.
-function renderTextInput(element: UIElement, setValue?: SetUIValue): HTMLElement {
-  const attrs = element.attrs;
-  const label = el("label", "ui-field ui-text-input");
-  if (attrs.label) label.append(el("span", "", attrs.label));
-  const input = el("input");
-  input.placeholder = attrs.placeholder ?? "";
-  input.value = element.value ?? attrs.default ?? "";
-  label.append(input);
-
-  const id = element.id;
-  if (!id || !setValue) {
-    input.disabled = true;
-    return label;
-  }
-  input.dataset.input = id;
-  let timer = 0;
-  input.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => setValue(id, input.value), TYPING_DELAY);
-  });
-  return label;
-}

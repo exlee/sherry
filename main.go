@@ -48,8 +48,6 @@ const usage = `usage:
   sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
-  sherry ui text_input [name=N] [label=L] [placeholder=P] [default=D]
-                                print the variable name REF_<name or hash>; read the value with ${!NAME}
   sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version
@@ -167,20 +165,6 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
 
-	if socket := os.Getenv(uiproto.EnvSocket); socket != "" {
-		value, err := uiproto.Send(context.Background(), socket, os.Getenv(uiproto.EnvRun), element)
-		if err != nil {
-			return fmt.Errorf("ui: %w", err)
-		}
-
-		return printValue(stdout, element, value)
-	}
-
-	// Outside the editor the variable has the same name; the user sets it.
-	if element.Input() {
-		return printValue(stdout, element, uiproto.VarName(element.InputID()))
-	}
-
 	encoded, err := uiproto.Encode(element)
 	if err != nil {
 		return fmt.Errorf("ui: %w", err)
@@ -188,19 +172,6 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	if _, err := stdout.Write(encoded); err != nil {
 		return fmt.Errorf("write ui element: %w", err)
-	}
-
-	return nil
-}
-
-// printValue prints the reply for an input element on its own line.
-func printValue(stdout io.Writer, element uiproto.Element, value string) error {
-	if !element.Input() {
-		return nil
-	}
-
-	if _, err := fmt.Fprintln(stdout, value); err != nil {
-		return fmt.Errorf("write ui value: %w", err)
 	}
 
 	return nil

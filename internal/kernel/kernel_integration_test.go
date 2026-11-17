@@ -5,6 +5,7 @@ package kernel_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -432,5 +433,95 @@ func TestUnsetCondHides(t *testing.T) {
 
 	if view := statusOf(k.Snapshot(), cells["gated"]); view.Status != kernel.StatusHidden || len(view.Missing) != 0 {
 		t.Fatalf("gated: status %s, missing %v, want hidden", view.Status, view.Missing)
+	}
+}
+
+const exprNotebook = `# %% cell: list
+OPTS="$FIRST,beta"
+# %% cell: pick
+# @select PICK options="$OPTS" default="${OPTS%%,*}" validate='[[ $PICK != beta ]] || { echo "no beta"; false; }'
+echo "picked $PICK"
+# %% cell: label
+# @text NOTE label="for $PICK" placeholder="note"
+echo "note ${NOTE:-}"
+`
+
+// widgetOf returns the widget name of the snapshot.
+func widgetOf(snap kernel.Snapshot, name string) notebook.Widget {
+	for _, cell := range snap.Cells {
+		for _, widget := range cell.Widgets {
+			if widget.Name == name {
+				return widget
+			}
+		}
+	}
+
+	return notebook.Widget{}
+}
+
+// TestWidgetExprsFollowCells checks that widget attributes expand from an
+// earlier cell, that the widget gets its expanded default, that a change
+// in the earlier cell updates the options and the readers, and that
+// validate rejects a value with its output as the message.
+func TestWidgetExprsFollowCells(t *testing.T) {
+	t.Parallel()
+
+	k, rec := openSource(t, strings.ReplaceAll(exprNotebook, "$FIRST", "alpha"))
+	cells := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cells["list"], cells["pick"], cells["label"])
+
+	for !strings.Contains(logText(k.Snapshot(), cells["pick"]), "picked alpha") {
+		rec.waitIdle(t, cells["pick"])
+	}
+
+	snap := k.Snapshot()
+	if pick := widgetOf(snap, "PICK"); pick.Pending || !slices.Equal(pick.Options(), []string{"alpha", "beta"}) {
+		t.Fatalf("PICK widget %+v", pick)
+	}
+
+	for widgetOf(k.Snapshot(), "NOTE").Attrs[notebook.AttrLabel] != "for alpha" {
+		rec.waitIdle(t, cells["label"])
+	}
+
+	if err := k.SetWidget("PICK", "beta"); err != nil {
+		t.Fatal(err)
+	}
+
+	for k.Snapshot().Invalid["PICK"] == "" {
+		select {
+		case <-rec.events:
+		case <-t.Context().Done():
+			t.Fatal("validate never rejected beta")
+		}
+	}
+
+	if snap := k.Snapshot(); snap.Invalid["PICK"] != "no beta" || snap.Values["PICK"] != "alpha" {
+		t.Fatalf("after rejected value: invalid %q, value %q", snap.Invalid["PICK"], snap.Values["PICK"])
+	}
+
+	body := strings.ReplaceAll(exprNotebook, "$FIRST", "gamma")
+	inputs := make([]kernel.CellInput, 0, len(snap.Cells))
+
+	for _, raw := range notebook.Load(body) {
+		header, _ := notebook.ParseMarker(raw.Marker)
+		inputs = append(inputs, kernel.CellInput{ID: cells[header.Name], Marker: raw.Marker, Body: raw.Body})
+	}
+
+	if err := k.Save(inputs); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := k.Run(cells["list"], runner.Size{}); err != nil {
+		t.Fatal(err)
+	}
+
+	for !strings.Contains(logText(k.Snapshot(), cells["pick"]), "picked gamma") {
+		rec.waitIdle(t, cells["pick"])
+	}
+
+	if pick := widgetOf(k.Snapshot(), "PICK"); !slices.Equal(pick.Options(), []string{"gamma", "beta"}) {
+		t.Fatalf("PICK options after change %v", pick.Options())
 	}
 }

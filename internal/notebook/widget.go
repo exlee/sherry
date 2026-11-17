@@ -3,6 +3,7 @@ package notebook
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -38,6 +39,12 @@ const (
 	AttrDefault = "default"
 	AttrOptions = "options"
 	AttrLabel   = "label"
+	// AttrPlaceholder is the hint of an empty text, textarea or number input.
+	AttrPlaceholder = "placeholder"
+	// AttrValidate is bash code that checks a new value before the widget
+	// takes it. The value is in the widget variable. A non-zero exit status
+	// rejects the value, and the output of the code is the error message.
+	AttrValidate = "validate"
 )
 
 // Checkbox values as bash sees them, so that `if $FLAG; then` works.
@@ -61,6 +68,8 @@ var (
 	ErrBadRange      = errors.New("min must not be greater than max")
 	ErrNoOptions     = errors.New("select needs options=a,b,c")
 	ErrBadValue      = errors.New("value is not valid for widget")
+	ErrPending       = errors.New("widget attributes are not expanded yet")
+	ErrValidateExpr  = errors.New("validate is bash code; quote it with '...'")
 )
 
 var widgetRe = regexp.MustCompile(`^[ \t]*#[ \t]*@([A-Za-z]+)(?:[ \t]+(.*))?$`)
@@ -70,6 +79,13 @@ type Widget struct {
 	Type  WidgetType        `json:"type"`
 	Name  string            `json:"name"`
 	Attrs map[string]string `json:"attrs"`
+	// Exprs holds the attributes whose value has an expansion, such as
+	// options="$OPTIONS", as shell text. The runner expands them before the
+	// cell runs; Resolve puts the results in Attrs.
+	Exprs map[string]string `json:"exprs,omitempty"`
+	// Pending is set while an expression has no value. A pending widget has
+	// no value, and the cells that read it wait.
+	Pending bool `json:"pending,omitempty"`
 	// Line is the zero-based line of the declaration in the cell body.
 	Line int `json:"line"`
 }
@@ -114,27 +130,47 @@ func parseWidget(kind WidgetType, rest string) (Widget, error) {
 		return widget, fmt.Errorf("@%s: %w", kind, ErrUnknownWidget)
 	}
 
-	list, err := words.Split(rest)
+	list, err := words.SplitRaw(rest)
 	if err != nil {
 		return widget, fmt.Errorf("@%s: %w", kind, err)
 	}
 
 	for _, word := range list {
-		if key, value, ok := words.KeyValue(word); ok {
-			widget.Attrs[key] = value
+		if word.Literal {
+			if key, value, ok := words.KeyValue(word.Value); ok {
+				widget.Attrs[key] = value
+
+				continue
+			}
+		} else if key, raw, ok := words.KeyValue(word.Raw); ok {
+			if key == AttrValidate {
+				return widget, fmt.Errorf("@%s %s: %w", kind, key, ErrValidateExpr)
+			}
+
+			if widget.Exprs == nil {
+				widget.Exprs = map[string]string{}
+			}
+
+			widget.Exprs[key] = raw
 
 			continue
 		}
 
-		if widget.Name != "" || !words.IsIdent(word) {
-			return widget, fmt.Errorf("@%s %q: %w", kind, word, ErrWidgetName)
+		if widget.Name != "" || !word.Literal || !words.IsIdent(word.Value) {
+			return widget, fmt.Errorf("@%s %q: %w", kind, word.Raw, ErrWidgetName)
 		}
 
-		widget.Name = word
+		widget.Name = word.Value
 	}
 
 	if widget.Name == "" {
 		return widget, fmt.Errorf("@%s: %w", kind, ErrWidgetName)
+	}
+
+	if len(widget.Exprs) > 0 {
+		widget.Pending = true
+
+		return widget, nil
 	}
 
 	if err := widget.validate(); err != nil {
@@ -142,6 +178,45 @@ func parseWidget(kind WidgetType, rest string) (Widget, error) {
 	}
 
 	return widget, nil
+}
+
+// ExprList returns the expressions of the widget, sorted.
+func (w Widget) ExprList() []string {
+	return slices.Sorted(maps.Values(w.Exprs))
+}
+
+// Resolve fills the attributes that have expressions from expanded, which
+// maps the shell text of an expression to its value. The widget stays
+// Pending while an expression has no value.
+func (w Widget) Resolve(expanded map[string]string) (Widget, error) {
+	if len(w.Exprs) == 0 {
+		return w, nil
+	}
+
+	resolved := w
+	resolved.Attrs = maps.Clone(w.Attrs)
+	resolved.Pending = false
+
+	for key, raw := range w.Exprs {
+		value, ok := expanded[raw]
+		if !ok {
+			resolved.Attrs = w.Attrs
+			resolved.Pending = true
+
+			return resolved, nil
+		}
+
+		resolved.Attrs[key] = value
+	}
+
+	if err := resolved.validate(); err != nil {
+		resolved.Attrs = w.Attrs
+		resolved.Pending = true
+
+		return resolved, err
+	}
+
+	return resolved, nil
 }
 
 // Options returns the choices of a select widget.
@@ -158,6 +233,10 @@ func (w Widget) Options() []string {
 // without one has no value until the user sets it, and the cells that read
 // it wait.
 func (w Widget) HasDefault() bool {
+	if w.Pending {
+		return false
+	}
+
 	def, ok := w.Attrs[AttrDefault]
 	if !ok {
 		return false
@@ -204,6 +283,10 @@ func (w Widget) Default() string {
 // Normalize validates value for the widget and returns its canonical form.
 // Numbers are clamped to the widget bounds and snapped to its step.
 func (w Widget) Normalize(value string) (string, error) {
+	if w.Pending {
+		return "", fmt.Errorf("@%s %s: %w", w.Type, w.Name, ErrPending)
+	}
+
 	switch w.Type {
 	case WidgetSlider, WidgetNumber:
 		return w.normalizeNumber(value)

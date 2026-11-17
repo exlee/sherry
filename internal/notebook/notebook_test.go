@@ -398,3 +398,61 @@ func TestSpacedBlankLineBeforeMarkers(t *testing.T) {
 		}
 	})
 }
+
+// TestWidgetExprsResolve checks that an attribute with an expansion keeps
+// the widget pending until the expression has a value, and that the
+// resolved widget validates the expanded value.
+func TestWidgetExprsResolve(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		options := rapid.SliceOfNDistinct(rapid.StringMatching(`[a-z]{1,5}`), 1, 5, rapid.ID).Draw(t, "options")
+		expr := rapid.SampledFrom([]string{`"$OPTS"`, `$OPTS`, `"${OPTS:-x}"`}).Draw(t, "expr")
+
+		widgets, errs := notebook.ParseWidgets("# @select PICK " + notebook.AttrOptions + "=" + expr + "\n")
+		if len(errs) > 0 || len(widgets) != 1 {
+			t.Fatalf("widgets %+v errors %+v", widgets, errs)
+		}
+
+		widget := widgets[0]
+		if !widget.Pending || widget.HasDefault() || !slices.Equal(widget.ExprList(), []string{expr}) {
+			t.Fatalf("parsed %+v, want pending with expression %q", widget, expr)
+		}
+
+		if still, err := widget.Resolve(map[string]string{}); err != nil || !still.Pending {
+			t.Fatalf("resolve without values: %+v, %v", still, err)
+		}
+
+		resolved, err := widget.Resolve(map[string]string{expr: strings.Join(options, ",")})
+		if err != nil || resolved.Pending || !slices.Equal(resolved.Options(), options) {
+			t.Fatalf("resolved %+v, %v", resolved, err)
+		}
+
+		if _, err := resolved.Normalize(options[0]); err != nil {
+			t.Fatalf("option %q rejected: %v", options[0], err)
+		}
+
+		if empty, err := widget.Resolve(map[string]string{expr: ""}); !errors.Is(err, notebook.ErrNoOptions) || !empty.Pending {
+			t.Fatalf("empty options: %+v, %v", empty, err)
+		}
+	})
+}
+
+// TestValidateIsCode checks that validate= keeps single-quoted bash code
+// as written and rejects code with an expansion outside single quotes.
+func TestValidateIsCode(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		code := `[[ $X == ` + rapid.StringMatching(`[a-z]{1,5}`).Draw(t, "word") + ` ]]`
+
+		widgets, errs := notebook.ParseWidgets("# @text X " + notebook.AttrValidate + "='" + code + "'\n")
+		if len(errs) > 0 || len(widgets) != 1 || widgets[0].Attrs[notebook.AttrValidate] != code {
+			t.Fatalf("widgets %+v errors %+v", widgets, errs)
+		}
+
+		if _, errs := notebook.ParseWidgets("# @text X " + notebook.AttrValidate + `="` + code + `"` + "\n"); len(errs) != 1 {
+			t.Fatalf("double-quoted validate parsed without error: %+v", errs)
+		}
+	})
+}

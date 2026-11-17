@@ -70,3 +70,44 @@ func TestSavedScriptRuns(t *testing.T) {
 		}
 	})
 }
+
+// TestSavedScriptExpandsDefaults checks that a default with an expansion
+// reads the variable that an earlier cell sets, and that the environment
+// still wins.
+func TestSavedScriptExpandsDefaults(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		first := rapid.StringMatching(`[a-z]{1,5}`).Draw(rt, "first")
+		env := rapid.SampledFrom([]string{"", "fromenv"}).Draw(rt, "env")
+
+		cells := []notebook.Cell{
+			{Marker: "# %% cell: list\n", Body: "OPTS=" + first + ",other\n"},
+			{Marker: "# %% cell: pick\n", Body: "# @select PICK " + notebook.AttrOptions + `="$OPTS" ` + notebook.AttrDefault + `="${OPTS%%,*}"` + "\necho \"$PICK\"\n"},
+		}
+
+		src, err := notebook.Save(cells)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", src)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+
+		want := first
+
+		if env != "" {
+			cmd.Env = append(cmd.Env, "PICK="+env)
+			want = env
+		}
+
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			rt.Fatalf("bash: %v\n%s", err, out)
+		}
+
+		if got := strings.TrimSpace(string(out)); got != want {
+			rt.Fatalf("printed %q, want %q\n%s", got, want, src)
+		}
+	})
+}

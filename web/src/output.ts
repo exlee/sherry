@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { COLORS, Parser, type Style } from "./ansi.ts";
 import { Block } from "./blocks.ts";
 import { copyButton, linesText } from "./copy.ts";
-import { renderElement, type SetUIValue } from "./elements.ts";
+import { renderElement } from "./elements.ts";
 import { isMode, ModeSplitter, step, TEXT_STATE, type Mode } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
 
@@ -107,11 +107,11 @@ export class TextOutput {
     }
   }
 
-  element(element: UIElement, setValue?: SetUIValue): void {
+  element(element: UIElement): void {
     this.line = null;
     const box = document.createElement("div");
     box.className = "ui-element";
-    box.append(renderElement(element, setValue));
+    box.append(renderElement(element));
     this.root.append(box);
     this.restoreFocus(box);
   }

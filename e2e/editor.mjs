@@ -182,31 +182,45 @@ try {
     })()`,
     "outline lists the title and the markdown headings",
   );
-// Typing in the `sherry ui text_input` reruns the result cell. The old
-// output stays until the new output replaces it, so no frame shows the
-// cell without a result line.
-await waitFor(cdp, sessionId, text("result: 1"), "result cell read the text_input default");
-await cdp.send(
-  "Runtime.evaluate",
-  {
-    expression: `(() => {
-      const out = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.trim().endsWith("cell: result")).querySelector(".text-output");
-      window.__gaps = 0;
-      new MutationObserver(() => { if (!out.textContent.includes("result: ")) window.__gaps++; }).observe(out, { subtree: true, childList: true, characterData: true });
-      const input = document.querySelector(".ui-text-input input");
-      input.value = "1x";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    })()`,
-  },
-  sessionId,
-);
-await waitFor(cdp, sessionId, text("result: 1x"), "typing reran the result cell");
-await waitFor(cdp, sessionId, "window.__gaps === 0", "the rerun never showed the result cell without output");
   await screenshot("ui");
 
   await navigate(url);
   await waitFor(cdp, sessionId, text("COUNT=5 SCALE=1.5 NAME=sherry COLOR=green LOUD=false"), "first cell ran with widget defaults");
   await waitFor(cdp, sessionId, text("total: 7.5"), "outputs flowed through two cells");
+  // Widget attributes read variables of earlier cells.
+  await waitFor(cdp, sessionId, text("result: 1 x apple"), "select options and default came from FRUITS");
+  await waitFor(
+    cdp,
+    sessionId,
+    `[...document.querySelectorAll(".widget-select select")].some((s) => [...s.options].map((o) => o.value).join() === "apple,pear,plum")`,
+    "select shows the expanded options",
+  );
+  // validate= rejects a value and shows its output. A valid value reruns
+  // the cell; the old output stays until the new output replaces it.
+  const amount = `[...document.querySelectorAll(".widget-text")].find((l) => l.querySelector(".widget-label").textContent === "Amount")`;
+  const typeAmount = (value) =>
+    cdp.send(
+      "Runtime.evaluate",
+      { expression: `(() => { const i = ${amount}.querySelector("input"); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("change", { bubbles: true })); })()` },
+      sessionId,
+    );
+  await cdp.send(
+    "Runtime.evaluate",
+    {
+      expression: `(() => {
+        const out = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.trim().endsWith("cell: pick")).querySelector(".text-output");
+        window.__gaps = 0;
+        new MutationObserver(() => { if (!out.textContent.includes("result: ")) window.__gaps++; }).observe(out, { subtree: true, childList: true, characterData: true });
+      })()`,
+    },
+    sessionId,
+  );
+  await typeAmount("1x");
+  await waitFor(cdp, sessionId, `${amount}.closest(".widget-box").querySelector(".widget-error").textContent.includes("1x")`, "validate showed its output under the widget");
+  await typeAmount("12");
+  await waitFor(cdp, sessionId, text("result: 12 x apple"), "a valid value reran the cell");
+  await waitFor(cdp, sessionId, `${amount}.closest(".widget-box").querySelector(".widget-error").textContent === ""`, "the error line cleared");
+  await waitFor(cdp, sessionId, "window.__gaps === 0", "the rerun never showed the cell without output");
 
   await cdp.send("Runtime.evaluate", {
     expression: `(() => { const s = document.querySelector('input[type=range]'); s.value = "3"; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,

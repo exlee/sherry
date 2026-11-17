@@ -59,14 +59,13 @@ const MaxMessage = 16 << 20
 
 // Message types sent by the browser.
 const (
-	MsgSave    = "save"
-	MsgRun     = "run"
-	MsgRunAll  = "runAll"
-	MsgStop    = "stop"
-	MsgWidget  = "widget"
-	MsgInput   = "input"
-	MsgResize  = "resize"
-	MsgUIValue = "uiValue"
+	MsgSave   = "save"
+	MsgRun    = "run"
+	MsgRunAll = "runAll"
+	MsgStop   = "stop"
+	MsgWidget = "widget"
+	MsgInput  = "input"
+	MsgResize = "resize"
 )
 
 // MsgHello is the first message to a new tab.
@@ -109,7 +108,6 @@ type Kernel interface {
 	SetWidget(name, value string) error
 	Input(id string, data []byte) error
 	Resize(id string, size runner.Size) error
-	SetUIValue(id, value string) error
 }
 
 // Hub fans kernel events out to every connected tab.
@@ -369,8 +367,6 @@ func (s *Server) Dispatch(msg ClientMessage) error {
 		err = s.kernel.Input(msg.Cell, msg.Data)
 	case MsgResize:
 		err = s.kernel.Resize(msg.Cell, msg.Size)
-	case MsgUIValue:
-		err = s.kernel.SetUIValue(msg.Name, msg.Value)
 	default:
 		err = fmt.Errorf("%q: %w", msg.Type, ErrUnknownMessage)
 	}

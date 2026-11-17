@@ -405,3 +405,76 @@ func TestRequireGatesBody(t *testing.T) {
 		}
 	})
 }
+
+// TestExpandSeesEarlierState checks that Spec.Expand sees widgets, setup
+// and restored variables, leaves no state behind, and skips words that fail.
+func TestExpandSeesEarlierState(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		value := rapid.StringMatching(`[a-z ,]{0,8}`).Draw(rt, "value")
+
+		prior, _ := run(t, runner.Spec{Name: "prior", Body: "v_rest=" + strconv.Quote(value)})
+		spec := runner.Spec{
+			Name:    "reader",
+			Widgets: map[string]string{"v_wid": value},
+			Setup:   "v_set=" + strconv.Quote(value) + "\n",
+			Restore: prior.Delta,
+			Expand:  []string{`"$v_wid"`, `$v_set`, `"${v_rest}"`, `"${v_assign:=x}"`, `"${v_fail?}"`},
+			Body:    `echo "${v_assign-none}"`,
+		}
+
+		result, output := run(t, spec)
+
+		for _, word := range spec.Expand[:3] {
+			if got, ok := result.Expanded[word]; !ok || got != value {
+				rt.Fatalf("%s expanded to %q (%v), want %q", word, got, ok, value)
+			}
+		}
+
+		if _, ok := result.Expanded[`"${v_fail?}"`]; ok {
+			rt.Fatal("a failed expansion has a value")
+		}
+
+		if got := strings.TrimSpace(output.text(runner.Stdout)); got != "none" {
+			rt.Fatalf("expansion leaked state: body printed %q", got)
+		}
+	})
+}
+
+// TestCheckReportsStatus checks that Spec.Check runs instead of the body,
+// sees the widget value and reports its exit status and output.
+func TestCheckReportsStatus(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		value := rapid.StringMatching(`[a-z]{1,6}`).Draw(rt, "value")
+		ok := rapid.Bool().Draw(rt, "ok")
+
+		want := value
+		if !ok {
+			want = value + "x"
+		}
+
+		spec := runner.Spec{
+			Name:    "check",
+			Widgets: map[string]string{"v_in": value},
+			Check:   `[[ $v_in == ` + want + ` ]] || { echo "bad $v_in"; false; }`,
+			Body:    "echo body",
+		}
+
+		result, output := run(t, spec)
+
+		if result.Check == nil || (result.Check.Exit == 0) != ok {
+			rt.Fatalf("check %+v, want ok=%v", result.Check, ok)
+		}
+
+		if !ok && strings.TrimSpace(result.Check.Output) != "bad "+value {
+			rt.Fatalf("check output %q", result.Check.Output)
+		}
+
+		if output.text(runner.Stdout) != "" {
+			rt.Fatalf("body ran: %q", output.text(runner.Stdout))
+		}
+	})
+}

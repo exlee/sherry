@@ -33,18 +33,6 @@ sherry ui link "https://duckduckgo.com/?q=${QUERY// /+}" "Search for $QUERY"
 sherry ui html "<h3>HTML output</h3><p>Rendered in a sandboxed frame.</p>"
 }
 
-# %% cell: ask
-cell_ask() {
-# text_input prints the name of the variable that holds the typed value.
-RESULT=$(sherry ui text_input label=Result placeholder="Insert result" default=1)
-}
-
-# %% cell: result
-cell_result() {
-# Typing in the input reruns this cell.
-echo "result: ${!RESULT}"
-}
-
 # %% cell: output-modes
 cell_output_modes() {
 # A line `%% output: MODE` renders the rest of stdout as text, markdown,
@@ -67,6 +55,4 @@ cell_query
 cell_search_form
 cell_fetch_form
 cell_links_and_html
-cell_ask
-cell_result
 cell_output_modes

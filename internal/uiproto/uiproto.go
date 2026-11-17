@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -39,33 +38,11 @@ const (
 	KindForm Kind = "form"
 	KindLink Kind = "link"
 	KindHTML Kind = "html"
-	// KindTextInput is a line of text. `sherry ui text_input` prints the
-	// current value; a change in the browser reruns the cell.
-	KindTextInput Kind = "text_input"
 )
 
 // Kinds lists every element kind.
 func Kinds() []Kind {
-	return []Kind{KindForm, KindLink, KindHTML, KindTextInput}
-}
-
-// Text input attributes.
-const (
-	AttrPlaceholder = "placeholder"
-	AttrDefault     = "default"
-	// AttrName names the variable of an input: REF_<name>.
-	AttrName = "name"
-)
-
-var nameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-
-func textInputAttrs() []string {
-	return []string{AttrLabel, AttrPlaceholder, AttrDefault, AttrName}
-}
-
-// Input reports whether the element holds a value that `sherry ui` prints.
-func (e Element) Input() bool {
-	return e.Kind == KindTextInput
+	return []Kind{KindForm, KindLink, KindHTML}
 }
 
 // Form attributes. Other key=value arguments of a form become fields.
@@ -108,10 +85,6 @@ type Element struct {
 	Attrs  map[string]string `json:"attrs"`
 	Fields []Field           `json:"fields,omitempty"`
 	Body   string            `json:"body,omitempty"`
-	// ID names an input; the browser sends it with a new value.
-	ID string `json:"id,omitempty"`
-	// Value is the current value of an input.
-	Value *string `json:"value,omitempty"`
 }
 
 // Errors of the `sherry ui` argument parser.
@@ -143,28 +116,9 @@ func ParseArgs(kind string, args []string, body string) (Element, error) {
 		}
 
 		return element, nil
-	case KindTextInput:
-		return parseTextInput(element, args)
 	}
 
 	return element, fmt.Errorf("%q: %w", kind, ErrUnknownKind)
-}
-
-func parseTextInput(element Element, args []string) (Element, error) {
-	for _, arg := range args {
-		key, value, ok := words.KeyValue(arg)
-		if !ok || !slices.Contains(textInputAttrs(), key) {
-			return element, fmt.Errorf("text_input %q: %w: want %s=VALUE", arg, ErrArgument, strings.Join(textInputAttrs(), "|"))
-		}
-
-		if key == AttrName && !nameRe.MatchString(value) {
-			return element, fmt.Errorf("text_input %q: %w: want letters, digits or _", arg, ErrArgument)
-		}
-
-		element.Attrs[key] = value
-	}
-
-	return element, nil
 }
 
 func parseForm(element Element, args []string) (Element, error) {

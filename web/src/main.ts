@@ -56,6 +56,7 @@ class App implements CellHost {
   private socket: WebSocket | null = null;
   private cells: Cell[] = [];
   private values: Record<string, string> = {};
+  private invalid: Record<string, string> = {};
   private themes: Theme[] = [];
   private current: Theme | undefined;
   private saveTimer = 0;
@@ -357,9 +358,9 @@ class App implements CellHost {
     this.send({ type: "widget", name, value });
   };
 
-  setUIValue = (id: string, value: string): void => {
-    this.send({ type: "uiValue", name: id, value });
-  };
+  invalidValues(): Record<string, string> {
+    return this.invalid;
+  }
 
   theme(): Theme | undefined {
     return this.current;
@@ -402,12 +403,16 @@ class App implements CellHost {
     }
     switch (message.type) {
       case "notebook":
-        if (message.notebook) this.notebook(message.notebook.cells, message.notebook.values);
+        if (message.notebook) {
+          this.invalid = message.notebook.invalid ?? {};
+          this.notebook(message.notebook.cells, message.notebook.values);
+        }
         // Counts applied saves; the E2E test waits on it.
         document.documentElement.dataset.revision = String(Number(document.documentElement.dataset.revision ?? 0) + 1);
         break;
       case "values":
         this.values = message.values ?? {};
+        this.invalid = message.invalid ?? {};
         for (const cell of this.cells) cell.values(this.values);
         break;
       case "error":
@@ -436,6 +441,7 @@ class App implements CellHost {
 
     for (const cell of this.cells) cell.dispose();
     this.values = hello.notebook.values;
+    this.invalid = hello.notebook.invalid ?? {};
     this.cells = hello.notebook.cells.map((view) => new Cell(view, this, this.values));
     this.renderOrder();
     this.locked = hello.play;

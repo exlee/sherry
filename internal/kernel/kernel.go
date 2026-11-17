@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +56,9 @@ const (
 	EventClear    EventType = "clear"
 	EventValues   EventType = "values"
 	EventError    EventType = "error"
+	// EventWidgets carries the widgets of a cell after their expressions
+	// expanded.
+	EventWidgets EventType = "widgets"
 )
 
 // newFileMode is the mode of a notebook file that Save creates.
@@ -131,7 +134,11 @@ type Event struct {
 	Missing  []string          `json:"missing,omitempty"`
 	Notebook *Snapshot         `json:"notebook,omitempty"`
 	Values   map[string]string `json:"values,omitempty"`
-	Error    string            `json:"error,omitempty"`
+	// Invalid maps widget names to the message of a rejected value.
+	Invalid      map[string]string      `json:"invalid,omitempty"`
+	Widgets      []notebook.Widget      `json:"widgets,omitempty"`
+	WidgetErrors []notebook.WidgetError `json:"widgetErrors,omitempty"`
+	Error        string                 `json:"error,omitempty"`
 }
 
 // OutputVar is one variable or function that a cell run changed.
@@ -171,10 +178,11 @@ type CellView struct {
 
 // Snapshot is the full browser view of the notebook.
 type Snapshot struct {
-	File   string            `json:"file"`
-	Cells  []CellView        `json:"cells"`
-	Values map[string]string `json:"values"`
-	Bash   runner.BashInfo   `json:"bash"`
+	File    string            `json:"file"`
+	Cells   []CellView        `json:"cells"`
+	Values  map[string]string `json:"values"`
+	Invalid map[string]string `json:"invalid,omitempty"`
+	Bash    runner.BashInfo   `json:"bash"`
 }
 
 // CellInput is one cell sent by the browser on save. An empty or unknown ID
@@ -187,8 +195,8 @@ type CellInput struct {
 
 type activeRun struct {
 	cancel context.CancelFunc
-	// token names the run to `sherry ui`.
-	token     string
+	// expand is Spec.Expand of the run.
+	expand    []string
 	proc      Process
 	cancelled bool
 	requeue   bool
@@ -203,6 +211,15 @@ type cell struct {
 	stdout   string
 	logBytes int
 	run      *activeRun
+	// decl are the widgets as declared; view.Widgets are the resolved ones.
+	decl     []notebook.Widget
+	declErrs []notebook.WidgetError
+	// expanded maps the widget expressions to their values from the last
+	// run.
+	expanded map[string]string
+	// exprs is the analysis of the widget expressions; its inputs rerun the
+	// cell.
+	exprs shellast.Analysis
 	// cond is the analysis of the condition; its inputs rerun the cell.
 	cond shellast.Analysis
 	// hidden is set while the last condition failed or the cell waits for
@@ -237,6 +254,39 @@ func (c *cell) runnable() bool {
 	return c.view.HeaderError == "" && c.view.Analysis.Err == "" && c.view.Analysis.Statements > 0
 }
 
+// exprList returns the widget expressions of the cell, sorted and unique.
+func (c *cell) exprList() []string {
+	var list []string
+	for _, widget := range c.decl {
+		list = append(list, widget.ExprList()...)
+	}
+
+	slices.Sort(list)
+
+	return slices.Compact(list)
+}
+
+// resolve fills the widget view from the declarations and the expanded
+// expressions. It reports whether the view changed.
+func (c *cell) resolve() bool {
+	widgets := make([]notebook.Widget, 0, len(c.decl))
+	errs := slices.Clone(c.declErrs)
+
+	for _, widget := range c.decl {
+		resolved, err := widget.Resolve(c.expanded)
+		if err != nil {
+			errs = append(errs, notebook.WidgetError{Line: widget.Line, Err: err.Error()})
+		}
+
+		widgets = append(widgets, resolved)
+	}
+
+	changed := !reflect.DeepEqual(widgets, c.view.Widgets) || !reflect.DeepEqual(errs, c.view.WidgetErrors)
+	c.view.Widgets, c.view.WidgetErrors = widgets, errs
+
+	return changed
+}
+
 func (c *cell) setSource(marker, body string) {
 	c.view.Marker = marker
 	c.view.Body = body
@@ -258,7 +308,9 @@ func (c *cell) setSource(marker, body string) {
 		}
 	}
 
-	c.view.Widgets, c.view.WidgetErrors = notebook.ParseWidgets(body)
+	c.decl, c.declErrs = notebook.ParseWidgets(body)
+	c.exprs = shellast.Analyze(": " + strings.Join(c.exprList(), " "))
+	c.resolve()
 	c.view.Analysis = shellast.Analyze(body)
 }
 
@@ -277,11 +329,10 @@ type Kernel struct {
 	queue  map[*cell]bool
 	nextID int
 
-	uiDir      string
-	uiPath     string
-	uiListener net.Listener
-	// uiInputs maps ref IDs to the inputs.
-	uiInputs map[string]*uiInput
+	// invalid maps widget names to the message of a rejected value.
+	invalid map[string]string
+	// checks counts the validate runs per widget; only the latest applies.
+	checks map[string]int
 }
 
 // New opens the notebook source src and starts the run worker.
@@ -305,16 +356,15 @@ func New(cfg Config, src string) *Kernel {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	k := &Kernel{
-		cfg:      cfg,
-		ctx:      ctx,
-		cancel:   cancel,
-		wake:     make(chan struct{}, 1),
-		values:   map[string]string{},
-		queue:    map[*cell]bool{},
-		uiInputs: map[string]*uiInput{},
+		cfg:     cfg,
+		ctx:     ctx,
+		cancel:  cancel,
+		wake:    make(chan struct{}, 1),
+		values:  map[string]string{},
+		queue:   map[*cell]bool{},
+		invalid: map[string]string{},
+		checks:  map[string]int{},
 	}
-
-	k.openUI()
 
 	for _, raw := range notebook.Load(src) {
 		k.cells = append(k.cells, k.newCell(CellInput{Marker: raw.Marker, Body: raw.Body}))
@@ -332,7 +382,6 @@ func New(cfg Config, src string) *Kernel {
 // after a second CloseGrace; it never blocks longer.
 func (k *Kernel) Close() bool {
 	k.cancel()
-	k.closeUI()
 
 	done := make(chan struct{})
 
@@ -548,7 +597,8 @@ func (k *Kernel) Resize(id string, size runner.Size) error {
 	return nil
 }
 
-// SetWidget changes a widget value and reruns the cells that read it.
+// SetWidget changes a widget value and reruns the cells that read it. A
+// widget with validate= takes the value only after its check passes.
 func (k *Kernel) SetWidget(name, value string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -563,18 +613,145 @@ func (k *Kernel) SetWidget(name, value string) error {
 		return fmt.Errorf("widget: %w", err)
 	}
 
-	if k.values[name] == value {
+	if code := widget.Attrs[notebook.AttrValidate]; code != "" {
+		k.validate(name, value, code)
+
 		return nil
 	}
 
+	k.setValue(name, value)
+
+	return nil
+}
+
+// setValue stores a checked widget value and reruns its readers.
+func (k *Kernel) setValue(name, value string) {
+	_, wasInvalid := k.invalid[name]
+	delete(k.invalid, name)
+
+	if k.values[name] == value {
+		if wasInvalid {
+			k.emitValues()
+		}
+
+		return
+	}
+
 	k.values[name] = value
-	k.cfg.Emit(Event{Type: EventValues, Values: k.copyValues()})
+	k.emitValues()
 
 	key := capture.Key{Kind: capture.Var, Name: name}
 	k.propagate(-1, []capture.Key{key}, k.setupReads(key))
 	k.signal()
+}
 
-	return nil
+func (k *Kernel) emitValues() {
+	k.cfg.Emit(Event{Type: EventValues, Values: k.copyValues(), Invalid: maps.Clone(k.invalid)})
+}
+
+// validate runs the validate code of widget name with value, in the
+// environment of the cell that declares the widget. Only the latest check
+// of a widget applies.
+func (k *Kernel) validate(name, value, code string) {
+	owner := k.cells[0]
+
+	for _, c := range k.cells {
+		if slices.ContainsFunc(c.view.Widgets, func(w notebook.Widget) bool { return w.Name == name }) {
+			owner = c
+
+			break
+		}
+	}
+
+	spec := k.spec(owner, runner.Size{})
+	spec.PTY, spec.Body, spec.Cond, spec.Require, spec.Expand = false, "", "", nil, nil
+	spec.Check = code
+	spec.Widgets[name] = value
+
+	k.checks[name]++
+	seq := k.checks[name]
+
+	k.wg.Go(func() {
+		check := runner.Check{Exit: -1}
+
+		proc, err := k.cfg.Start(k.ctx, spec, func(runner.Stream, []byte) {})
+		if err == nil {
+			if result := proc.Wait(); result.Check != nil {
+				check = *result.Check
+			}
+		} else {
+			check.Output = err.Error()
+		}
+
+		k.mu.Lock()
+		defer k.mu.Unlock()
+
+		if k.checks[name] != seq || k.ctx.Err() != nil {
+			return
+		}
+
+		if check.Exit == 0 {
+			k.setValue(name, value)
+
+			return
+		}
+
+		message := strings.TrimSpace(check.Output)
+		if message == "" {
+			message = "invalid value (exit " + strconv.Itoa(check.Exit) + ")"
+		}
+
+		k.invalid[name] = message
+		k.emitValues()
+	})
+}
+
+// applyExpanded stores the expanded widget expressions of a run of c. When
+// the widgets change, the values are checked again and the readers of the
+// changed values rerun.
+func (k *Kernel) applyExpanded(c *cell, list []string, expanded map[string]string) {
+	if len(list) == 0 {
+		return
+	}
+
+	c.expanded = map[string]string{}
+	for _, word := range list {
+		if value, ok := expanded[word]; ok {
+			c.expanded[word] = value
+		}
+	}
+
+	if !c.resolve() {
+		return
+	}
+
+	k.cfg.Emit(Event{Type: EventWidgets, Cell: c.view.ID, Widgets: c.view.Widgets, WidgetErrors: c.view.WidgetErrors})
+
+	old := k.values
+	k.refreshValues()
+
+	var changed []capture.Key
+
+	setup := false
+
+	for _, name := range slices.Sorted(maps.Keys(k.widgets())) {
+		before, had := old[name]
+		after, has := k.values[name]
+
+		if had != has || before != after {
+			key := capture.Key{Kind: capture.Var, Name: name}
+			changed = append(changed, key)
+			setup = setup || k.setupReads(key)
+		}
+	}
+
+	if len(changed) == 0 {
+		return
+	}
+
+	k.emitValues()
+	k.propagate(-1, changed, setup)
+	k.signal()
 }
 
 // newCell makes a cell. The browser picks IDs for the cells it adds, so it
@@ -594,7 +771,7 @@ func (k *Kernel) newCell(input CellInput) *cell {
 }
 
 func (k *Kernel) snapshot() Snapshot {
-	snap := Snapshot{File: k.cfg.Path, Values: k.copyValues(), Bash: k.cfg.Shell}
+	snap := Snapshot{File: k.cfg.Path, Values: k.copyValues(), Invalid: maps.Clone(k.invalid), Bash: k.cfg.Shell}
 
 	for _, c := range k.cells {
 		view := c.view
@@ -603,15 +780,6 @@ func (k *Kernel) snapshot() Snapshot {
 	}
 
 	return snap
-}
-
-// runValues are the widget values and the `sherry ui` input variables that
-// a run exports.
-func (k *Kernel) runValues() map[string]string {
-	values := k.copyValues()
-	maps.Copy(values, k.uiVars())
-
-	return values
 }
 
 func (k *Kernel) copyValues() map[string]string {
@@ -640,6 +808,12 @@ func (k *Kernel) refreshValues() {
 	values := map[string]string{}
 
 	for name, widget := range k.widgets() {
+		if old, ok := k.values[name]; ok && widget.Pending {
+			values[name] = old
+
+			continue
+		}
+
 		if widget.HasDefault() {
 			values[name] = widget.Default()
 		}
@@ -673,8 +847,8 @@ func (k *Kernel) nodes() []Node {
 		}
 
 		nodes[index] = Node{
-			Inputs: slices.Concat(c.view.Analysis.Inputs, c.cond.Inputs),
-			Calls:  slices.Concat(c.view.Analysis.Calls, c.cond.Calls),
+			Inputs: slices.Concat(c.view.Analysis.Inputs, c.cond.Inputs, c.exprs.Inputs),
+			Calls:  slices.Concat(c.view.Analysis.Calls, c.cond.Calls, c.exprs.Calls),
 			Auto:   c.kind() == notebook.KindCell && c.runnable(),
 		}
 	}
@@ -835,6 +1009,8 @@ func (k *Kernel) probe(c *cell) {
 			return
 		}
 
+		k.applyExpanded(c, spec.Expand, result.Expanded)
+
 		switch {
 		case k.withheld(c, index, result):
 		case c.hidden:
@@ -881,10 +1057,9 @@ func (k *Kernel) runNext() bool {
 	delete(k.queue, c)
 
 	ctx, cancel := context.WithCancel(k.ctx)
-	run := &activeRun{cancel: cancel}
-	c.run = run
 	spec := k.spec(c, runner.Size{})
-	k.attachUI(run, &spec)
+	run := &activeRun{cancel: cancel, expand: spec.Expand}
+	c.run = run
 
 	k.clear(c)
 	k.setStatus(c, StatusRunning)
@@ -916,10 +1091,9 @@ func (k *Kernel) runNext() bool {
 
 func (k *Kernel) startPTY(c *cell, size runner.Size) {
 	ctx, cancel := context.WithCancel(k.ctx)
-	run := &activeRun{cancel: cancel}
-	c.run = run
 	spec := k.spec(c, size)
-	k.attachUI(run, &spec)
+	run := &activeRun{cancel: cancel, expand: spec.Expand}
+	c.run = run
 
 	k.clear(c)
 	k.setStatus(c, StatusRunning)
@@ -966,11 +1140,12 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		File:    k.cfg.Path,
 		Bin:     k.cfg.Bin,
 		Env:     k.cfg.Env,
-		Widgets: k.runValues(),
+		Widgets: k.copyValues(),
 		Name:    c.view.Header.Name,
 		Body:    c.view.Body,
 		Cond:    c.view.Header.Cond,
 		Require: c.required(),
+		Expand:  c.exprList(),
 		PTY:     c.kind() == notebook.KindPTY,
 		Size:    size,
 		Restore: capture.Delta{Set: map[capture.Key]string{}},
@@ -1083,6 +1258,8 @@ func (k *Kernel) finish(c *cell, run *activeRun, result runner.Result) {
 
 		return
 	}
+
+	k.applyExpanded(c, run.expand, result.Expanded)
 
 	if k.withheld(c, index, result) {
 		return
