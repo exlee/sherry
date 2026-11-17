@@ -2,7 +2,7 @@
 // internal/server.
 
 export type Kind = "cell" | "setup" | "pty";
-export type Status = "idle" | "queued" | "running" | "done" | "failed" | "stale" | "cancelled" | "hidden";
+export type Status = "idle" | "queued" | "running" | "done" | "failed" | "stale" | "cancelled" | "hidden" | "waiting";
 export type Stream = "stdout" | "stderr" | "pty";
 
 export interface Header {
@@ -61,6 +61,8 @@ export interface CellView {
   status: Status;
   exit?: number;
   outputs: OutputVar[];
+  // Unset required inputs of a waiting cell.
+  missing?: string[] | null;
   log: LogEntry[];
 }
 
@@ -100,6 +102,7 @@ export interface KernelEvent {
   status?: Status;
   exit?: number;
   outputs?: OutputVar[];
+  missing?: string[];
   notebook?: Snapshot;
   values?: Record<string, string>;
   error?: string;

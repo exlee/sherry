@@ -289,6 +289,31 @@ try {
   const playURL = await start(sherryBin, ["play", "--no-open", "--run", join(dir, "widgets.sh")], /http:\/\/\S+/, "stdout");
   await navigate(playURL);
   await waitFor(cdp, sessionId, `${playView} && !${shown("#mode")}`, "sherry play: code hidden, no edit toggle");
+
+  // sherry play runs every cell on start. A widget without a default leaves
+  // its readers waiting; cells without widgets and output stay hidden.
+  const waitingPath = join(dir, "waiting.sh");
+  writeFileSync(
+    waitingPath,
+    ["# %% cell: setvar", "A=123", "# %% cell: ask", "# @text WHO", 'echo "asked $WHO"', "# %% cell: show", 'echo "hello $WHO from $A"', "# %% cell: free", "echo free-ran", ""].join("\n"),
+  );
+  const named = (name) => `[...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.trim().endsWith(${JSON.stringify(`cell: ${name}`)}))`;
+  const playStatus = (name, status) => `${named(name)}?.dataset.status === ${JSON.stringify(status)}`;
+  const playVisible = (name) => `${named(name)}?.offsetParent !== null`;
+  const waitingURL = await start(sherryBin, ["play", "--no-open", waitingPath], /http:\/\/\S+/, "stdout");
+  await navigate(waitingURL);
+  await waitFor(
+    cdp,
+    sessionId,
+    `${playStatus("setvar", "done")} && ${playStatus("ask", "waiting")} && ${playStatus("show", "waiting")} && ${text("free-ran")}`,
+    "sherry play ran every cell; readers of the unset widget wait",
+  );
+  await waitFor(cdp, sessionId, `!${playVisible("setvar")} && !${playVisible("show")} && ${playVisible("ask")}`, "anonymous cells hidden, the waiting widget cell shown");
+  await screenshot("play-waiting");
+  await cdp.send("Runtime.evaluate", {
+    expression: `(() => { const i = ${named("ask")}.querySelector(".widgets input"); i.value = "world"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+  }, sessionId);
+  await waitFor(cdp, sessionId, `${text("hello world from 123")} && ${playVisible("show")}`, "submitting the widget ran the waiting cells");
   step("passed");
 } catch (error) {
   console.error(`e2e: FAILED: ${error.message}`);

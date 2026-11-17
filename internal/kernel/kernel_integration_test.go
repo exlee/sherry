@@ -55,7 +55,7 @@ func (r recorder) waitIdle(t *testing.T, want ...string) map[string]int {
 			switch event.Status {
 			case kernel.StatusRunning:
 				runs[event.Cell]++
-			case kernel.StatusDone, kernel.StatusFailed, kernel.StatusHidden:
+			case kernel.StatusDone, kernel.StatusFailed, kernel.StatusHidden, kernel.StatusWaiting:
 				delete(pending, event.Cell)
 			default:
 			}
@@ -354,5 +354,63 @@ func TestCondFollowsWidget(t *testing.T) {
 
 	if got := logText(snap, cell["after"]); !strings.Contains(got, "ops=none") {
 		t.Fatalf("after printed %q, want no OPS from the hidden cell", got)
+	}
+}
+
+const waitingNotebook = `# %% cell: ask
+# @text QUERY
+GREETING="hello $QUERY"
+# %% cell: show
+echo "$GREETING"
+# %% cell: free
+echo free
+`
+
+func statusOf(snap kernel.Snapshot, id string) kernel.CellView {
+	for _, cell := range snap.Cells {
+		if cell.ID == id {
+			return cell
+		}
+	}
+
+	return kernel.CellView{}
+}
+
+// TestUnsetWidgetWaits checks that a widget without a default leaves its
+// reader waiting, that the reader's dependents wait too, that independent
+// cells run, and that setting the widget runs the waiting chain.
+func TestUnsetWidgetWaits(t *testing.T) {
+	t.Parallel()
+
+	k, rec := openSource(t, waitingNotebook)
+	cells := ids(k.Snapshot())
+
+	k.RunAll()
+	rec.waitIdle(t, cells["ask"], cells["show"], cells["free"])
+
+	snap := k.Snapshot()
+	for _, name := range []string{"ask", "show"} {
+		if view := statusOf(snap, cells[name]); view.Status != kernel.StatusWaiting || len(view.Missing) != 1 {
+			t.Fatalf("%s: status %s, missing %v", name, view.Status, view.Missing)
+		}
+	}
+
+	if view := statusOf(snap, cells["free"]); view.Status != kernel.StatusDone {
+		t.Fatalf("free: status %s", view.Status)
+	}
+
+	if err := k.SetWidget("QUERY", "world"); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.waitIdle(t, cells["ask"], cells["show"])
+
+	snap = k.Snapshot()
+	if view := statusOf(snap, cells["show"]); view.Status != kernel.StatusDone || len(view.Missing) != 0 {
+		t.Fatalf("show after set: status %s, missing %v", view.Status, view.Missing)
+	}
+
+	if got := strings.TrimSpace(logText(snap, cells["show"])); !strings.HasSuffix(got, "world") {
+		t.Fatalf("show printed %q", got)
 	}
 }

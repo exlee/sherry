@@ -82,3 +82,29 @@ func TestLoadKeepsUnwrappedFiles(t *testing.T) {
 		}
 	})
 }
+
+// TestSaveSetsOnlyDeclaredDefaults checks that the main block assigns a
+// widget only when the widget declares a default; the others stay unset.
+func TestSaveSetsOnlyDeclaredDefaults(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		name := rapid.StringMatching(`W[A-Z]{0,6}`).Draw(t, "name")
+		line := "# @text " + name
+		withDefault := rapid.Bool().Draw(t, "default")
+
+		if withDefault {
+			line += " " + notebook.AttrDefault + "=" + rapid.StringMatching(`[a-z]{1,5}`).Draw(t, "value")
+		}
+
+		saved, err := notebook.Save([]notebook.Cell{{Marker: notebook.MarkerPrefix + " cell: c\n", Body: line + "\necho \"$" + name + "\"\n"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, main, _ := strings.Cut(saved, notebook.MainMarker)
+		if assigns := strings.Contains(main, name+"="); assigns != withDefault {
+			t.Fatalf("default %v, main block assigns %v:\n%s", withDefault, assigns, main)
+		}
+	})
+}

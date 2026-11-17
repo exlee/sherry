@@ -38,6 +38,10 @@ const (
 	// StatusHidden marks a cell whose condition failed. Its body did not run
 	// and it has no outputs.
 	StatusHidden Status = "hidden"
+	// StatusWaiting marks a cell with a required input that is unset, such
+	// as a widget without a default. Its body did not run and it has no
+	// outputs. Setting the input reruns it.
+	StatusWaiting Status = "waiting"
 )
 
 // EventType names a kernel event.
@@ -123,6 +127,7 @@ type Event struct {
 	Status   Status            `json:"status,omitempty"`
 	Exit     *int              `json:"exit,omitempty"`
 	Outputs  []OutputVar       `json:"outputs,omitempty"`
+	Missing  []string          `json:"missing,omitempty"`
 	Notebook *Snapshot         `json:"notebook,omitempty"`
 	Values   map[string]string `json:"values,omitempty"`
 	Error    string            `json:"error,omitempty"`
@@ -158,7 +163,9 @@ type CellView struct {
 	Status       Status                 `json:"status"`
 	Exit         *int                   `json:"exit,omitempty"`
 	Outputs      []OutputVar            `json:"outputs"`
-	Log          []LogEntry             `json:"log"`
+	// Missing lists the unset required inputs of a waiting cell.
+	Missing []string   `json:"missing,omitempty"`
+	Log     []LogEntry `json:"log"`
 }
 
 // Snapshot is the full browser view of the notebook.
@@ -195,7 +202,8 @@ type cell struct {
 	run      *activeRun
 	// cond is the analysis of the condition; its inputs rerun the cell.
 	cond shellast.Analysis
-	// hidden is set while the last condition failed.
+	// hidden is set while the last condition failed or the cell waits for
+	// an input.
 	hidden bool
 	// probes counts the visibility probes of a PTY cell; only the latest
 	// one applies.
@@ -211,6 +219,14 @@ func (c *cell) name() string {
 	}
 
 	return c.view.ID
+}
+
+// required lists the inputs of the body and the condition that must be set
+// before the cell runs. $_ and CELL are always provided by sherry.
+func (c *cell) required() []string {
+	names := slices.Concat(c.view.Analysis.Required, c.cond.Required)
+
+	return slices.DeleteFunc(names, func(name string) bool { return name == LastKey.Name || name == CellKey.Name })
 }
 
 func (c *cell) runnable() bool {
@@ -595,12 +611,15 @@ func (k *Kernel) widgets() map[string]notebook.Widget {
 }
 
 // refreshValues keeps every widget value that is still valid and resets the
-// others to their defaults.
+// others to their defaults. A widget without a default has no value until
+// SetWidget.
 func (k *Kernel) refreshValues() {
 	values := map[string]string{}
 
 	for name, widget := range k.widgets() {
-		values[name] = widget.Default()
+		if widget.HasDefault() {
+			values[name] = widget.Default()
+		}
 
 		if old, ok := k.values[name]; ok {
 			if value, err := widget.Normalize(old); err == nil {
@@ -642,7 +661,14 @@ func (k *Kernel) nodes() []Node {
 
 func (k *Kernel) setStatus(c *cell, status Status) {
 	c.view.Status = status
-	k.cfg.Emit(Event{Type: EventStatus, Cell: c.view.ID, Status: status, Exit: c.view.Exit, Outputs: c.view.Outputs})
+	if status != StatusWaiting {
+		c.view.Missing = nil
+	}
+
+	k.cfg.Emit(Event{
+		Type: EventStatus, Cell: c.view.ID, Status: status,
+		Exit: c.view.Exit, Outputs: c.view.Outputs, Missing: c.view.Missing,
+	})
 }
 
 // schedule queues a cell, or restarts it when it is running.
@@ -708,9 +734,10 @@ func (k *Kernel) propagate(from int, changed []capture.Key, everything bool) {
 	}
 }
 
-// hide drops the outputs of c after a failed condition, so later cells run
-// as if c were not in the notebook.
-func (k *Kernel) hide(c *cell, index int) {
+// hide drops the outputs of c after a failed condition or a missing input,
+// so later cells run as if c were not in the notebook. status is
+// StatusHidden or StatusWaiting.
+func (k *Kernel) hide(c *cell, index int, status Status, missing []string) {
 	var changed []capture.Key
 	if c.hasDelta {
 		changed = c.delta.Keys()
@@ -722,8 +749,9 @@ func (k *Kernel) hide(c *cell, index int) {
 	c.hasDelta = false
 	c.view.Exit = nil
 	c.view.Outputs = []OutputVar{}
+	c.view.Missing = missing
 
-	k.setStatus(c, StatusHidden)
+	k.setStatus(c, status)
 
 	if len(changed) > 0 {
 		k.propagate(index, changed, false)
@@ -738,6 +766,21 @@ func (k *Kernel) hide(c *cell, index int) {
 			k.propagate(index, []capture.Key{CellKey}, false)
 		}
 	}
+}
+
+// withheld hides c when its run stopped before the body: an input was
+// unset or the condition failed.
+func (k *Kernel) withheld(c *cell, index int, result runner.Result) bool {
+	switch {
+	case len(result.Missing) > 0:
+		k.hide(c, index, StatusWaiting, result.Missing)
+	case result.Hidden:
+		k.hide(c, index, StatusHidden, nil)
+	default:
+		return false
+	}
+
+	return true
 }
 
 // probe checks the condition of an idle PTY cell, which never runs on its
@@ -770,8 +813,7 @@ func (k *Kernel) probe(c *cell) {
 		}
 
 		switch {
-		case result.Hidden:
-			k.hide(c, index)
+		case k.withheld(c, index, result):
 		case c.hidden:
 			c.hidden = false
 			k.setStatus(c, StatusIdle)
@@ -903,6 +945,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		Name:    c.view.Header.Name,
 		Body:    c.view.Body,
 		Cond:    c.view.Header.Cond,
+		Require: c.required(),
 		PTY:     c.kind() == notebook.KindPTY,
 		Size:    size,
 		Restore: capture.Delta{Set: map[capture.Key]string{}},
@@ -1016,9 +1059,7 @@ func (k *Kernel) finish(c *cell, run *activeRun, result runner.Result) {
 		return
 	}
 
-	if result.Hidden {
-		k.hide(c, index)
-
+	if k.withheld(c, index, result) {
 		return
 	}
 

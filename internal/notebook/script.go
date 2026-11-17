@@ -136,6 +136,10 @@ func Save(cells []Cell) (string, error) {
 
 			seen[widget.Name] = true
 
+			if !widget.HasDefault() {
+				continue
+			}
+
 			value, err := words.Quote(widget.Default())
 			if err != nil {
 				return "", fmt.Errorf("widget %s default: %w", widget.Name, err)

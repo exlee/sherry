@@ -7,6 +7,7 @@ import (
 	"context"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -358,6 +359,49 @@ func TestCondGatesBody(t *testing.T) {
 			if key.Name == "v_probe" {
 				rt.Fatalf("condition leaked %s", key.Name)
 			}
+		}
+	})
+}
+
+// TestRequireGatesBody checks that a required name set by a widget, the
+// environment or an earlier cell lets the body run, and that an unset one
+// stops the run and is reported in Missing.
+func TestRequireGatesBody(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		sources := []string{"widget", "env", "restored", "empty", "unset"}
+		source := rapid.SampledFrom(sources).Draw(rt, "source")
+		value := rapid.StringMatching(`[a-z]{0,4}`).Draw(rt, "value")
+
+		spec := runner.Spec{Name: "gated", Require: []string{"v_need"}, Body: "echo ran; v_out=1"}
+
+		switch source {
+		case "widget":
+			spec.Widgets = map[string]string{"v_need": value}
+		case "env":
+			spec.Env = []string{"v_need=" + value}
+		case "restored":
+			first, _ := run(t, runner.Spec{Name: "earlier", Body: "v_need=" + strconv.Quote(value)})
+			spec.Restore = first.Delta
+		case "empty":
+			first, _ := run(t, runner.Spec{Name: "earlier", Body: "v_need=()"})
+			spec.Restore = first.Delta
+		}
+
+		result, output := run(t, spec)
+
+		set := source != "unset"
+		if ran := strings.TrimSpace(output.text(runner.Stdout)) == "ran"; ran != set {
+			rt.Fatalf("source %s: body ran=%v (stderr %q)", source, ran, output.text(runner.Stderr))
+		}
+
+		if missing := slices.Contains(result.Missing, "v_need"); missing == set {
+			rt.Fatalf("source %s: missing %v", source, result.Missing)
+		}
+
+		if !set && len(result.Delta.Keys()) > 0 {
+			rt.Fatalf("waiting run changed %v", result.Delta.Keys())
 		}
 	})
 }

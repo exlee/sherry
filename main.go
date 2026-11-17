@@ -221,9 +221,9 @@ type editFlags struct {
 	play   bool
 }
 
-// parseEditFlags parses the editor flags. Tutorials add -out and run their
-// cells on start by default.
-func parseEditFlags(command string, args []string, tutorial bool, stderr io.Writer) (editFlags, []string, error) {
+// parseEditFlags parses the editor flags. Tutorials add -out. run is the
+// default of -run: tutorials and play run their cells on start.
+func parseEditFlags(command string, args []string, tutorial, run bool, stderr io.Writer) (editFlags, []string, error) {
 	var opts editFlags
 
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -232,7 +232,7 @@ func parseEditFlags(command string, args []string, tutorial bool, stderr io.Writ
 	flags.StringVar(&opts.theme, "theme", theme.Default, "color theme (see `sherry themes`)")
 	flags.StringVar(&opts.bash, "bash", "bash", "bash executable")
 	flags.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
-	flags.BoolVar(&opts.runAll, "run", tutorial, "run every cell on start")
+	flags.BoolVar(&opts.runAll, "run", run, "run every cell on start")
 
 	if tutorial {
 		flags.StringVar(&opts.out, "out", "", "write the tutorial to `FILE` instead of a temporary directory")
@@ -246,7 +246,7 @@ func parseEditFlags(command string, args []string, tutorial bool, stderr io.Writ
 }
 
 func edit(args []string, stdout, stderr io.Writer) error {
-	opts, rest, err := parseEditFlags("edit", args, false, stderr)
+	opts, rest, err := parseEditFlags("edit", args, false, false, stderr)
 	if err != nil {
 		return err
 	}
@@ -270,7 +270,7 @@ func edit(args []string, stdout, stderr io.Writer) error {
 
 // play opens an existing notebook read-only. It never creates the file.
 func play(args []string, stdout, stderr io.Writer) error {
-	opts, rest, err := parseEditFlags("play", args, false, stderr)
+	opts, rest, err := parseEditFlags("play", args, false, true, stderr)
 	if err != nil {
 		return err
 	}
@@ -308,7 +308,7 @@ func tutorialCommand(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%w: %w (see `sherry tutorial`)", errUsage, err)
 	}
 
-	opts, rest, err := parseEditFlags("tutorial", args[1:], true, stderr)
+	opts, rest, err := parseEditFlags("tutorial", args[1:], true, true, stderr)
 	if err != nil {
 		return err
 	}

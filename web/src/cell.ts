@@ -11,6 +11,7 @@ import { display, isMac } from "./shortcuts.ts";
 import { decodeBase64, type CellView, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 import { TerminalOutput, TextOutput } from "./output.ts";
 import { WidgetPanel, type SetValue } from "./widgets.ts";
+import { isAnonymous } from "./anonymous.ts";
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--keyword)" },
@@ -288,15 +289,18 @@ export class Cell {
         this.view.log = [];
         this.text.clear();
         this.terminal?.clear();
+        this.renderStatus();
         break;
       case "output":
         this.view.log.push({ stream: event.stream ?? "stdout", data: event.data, element: event.element });
         this.writeEntry(event.stream ?? "stdout", event.data, event.element);
+        if (this.view.log.length === 1) this.renderStatus();
         break;
       case "status":
         this.view.status = event.status ?? this.view.status;
         this.view.exit = event.exit;
         if (event.outputs) this.view.outputs = event.outputs;
+        this.view.missing = event.missing;
         this.renderStatus();
         if (event.status === "running") this.terminal?.focus();
         break;
@@ -377,9 +381,11 @@ export class Cell {
   }
 
   private renderStatus(): void {
-    const { status, exit } = this.view;
+    const { status, exit, missing } = this.view;
     this.root.dataset.status = status;
-    this.status.textContent = exit !== undefined && status !== "running" ? `${status} · exit ${exit}` : status;
+    this.root.toggleAttribute("data-anonymous", isAnonymous(this.view));
+    if (status === "waiting" && missing?.length) this.status.textContent = `waiting for ${missing.map((name) => `$${name}`).join(" ")}`;
+    else this.status.textContent = exit !== undefined && status !== "running" ? `${status} · exit ${exit}` : status;
   }
 
   private renderTags(): void {

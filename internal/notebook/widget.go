@@ -154,6 +154,20 @@ func (w Widget) Options() []string {
 	return strings.Split(raw, ",")
 }
 
+// HasDefault reports whether the widget declares a valid default. A widget
+// without one has no value until the user sets it, and the cells that read
+// it wait.
+func (w Widget) HasDefault() bool {
+	def, ok := w.Attrs[AttrDefault]
+	if !ok {
+		return false
+	}
+
+	_, err := w.Normalize(def)
+
+	return err == nil
+}
+
 // Default returns the initial value of the widget.
 func (w Widget) Default() string {
 	if def, ok := w.Attrs[AttrDefault]; ok {

@@ -103,8 +103,12 @@ type Spec struct {
 	// fails, the body does not run and the result is Hidden. Empty means the
 	// cell always runs.
 	Cond string
-	PTY  bool
-	Size Size
+	// Require names the variables that must be set before the condition and
+	// the body run. When one is unset, nothing runs and the result lists the
+	// unset names in Missing.
+	Require []string
+	PTY     bool
+	Size    Size
 }
 
 // Result is the outcome of a run.
@@ -112,6 +116,9 @@ type Result struct {
 	Exit int
 	// Hidden is set when Cond failed. The body did not run.
 	Hidden bool
+	// Missing lists the names of Spec.Require that were unset. The
+	// condition and the body did not run.
+	Missing []string
 	// Delta is the change that the cell body made to the shell state.
 	Delta capture.Delta
 	// CaptureErr is set when the state could not be read back, for example
@@ -213,6 +220,7 @@ func writeFiles(dir, name string, spec Spec) (runFiles, error) {
 		filepath.Join(dir, "cellmap.sh"):   cells,
 		filepath.Join(dir, "last"):         spec.Last,
 		filepath.Join(dir, "cond.sh"):      spec.Cond,
+		filepath.Join(dir, requireFile):    requireList(spec.Require),
 		filepath.Join(bodyDir, "setup.sh"): spec.Setup,
 		filepath.Join(bodyDir, name+".sh"): cellScript(spec.Body),
 		filepath.Join(dir, "driver.sh"):    driverScript(name),
@@ -309,6 +317,26 @@ func DetectBash(ctx context.Context, bash string) (BashInfo, error) {
 // hiddenFile is the file in the run directory that marks a failed condition.
 const hiddenFile = "hidden"
 
+// requireFile lists the required names, one per line. missingFile lists the
+// ones that were unset.
+const (
+	requireFile = "require"
+	missingFile = "missing"
+)
+
+// requireList writes the names that are identifiers, one per line.
+func requireList(names []string) string {
+	var b strings.Builder
+
+	for _, name := range names {
+		if words.IsIdent(name) {
+			b.WriteString(name + "\n")
+		}
+	}
+
+	return b.String()
+}
+
 // driverScript is the script that bash runs. The cell body is sourced so
 // that `return` ends the cell and errors name the cell file. The `:` line
 // right before the body sets $_ to the stdout of the previous cell.
@@ -320,6 +348,11 @@ source "$` + EnvDir + `/widgets.sh"
 source "$` + EnvDir + `/cells/setup.sh"
 source "$` + EnvDir + `/restore.sh"
 source "$` + EnvDir + `/cellmap.sh"
+while read -r __sherry_name; do
+  declare -p "$__sherry_name" >/dev/null 2>&1 || printf '%s\n' "$__sherry_name" >> "$` + EnvDir + `/` + missingFile + `"
+done < "$` + EnvDir + `/` + requireFile + `"
+unset __sherry_name
+if [ -s "$` + EnvDir + `/` + missingFile + `" ]; then exit 0; fi
 if [ -s "$` + EnvDir + `/cond.sh" ] && ! ( source "$` + EnvDir + `/cond.sh" ) </dev/null >/dev/null 2>&1; then
   : > "$` + EnvDir + `/` + hiddenFile + `"
   exit 0
@@ -383,6 +416,13 @@ func (p *Proc) Wait() Result {
 	}
 
 	result := Result{Exit: exitCode(err)}
+
+	if missing, err := os.ReadFile(filepath.Join(p.dir, missingFile)); err == nil && len(missing) > 0 {
+		result.Missing = strings.Fields(string(missing))
+		result.Delta = capture.Delta{Set: map[capture.Key]string{}}
+
+		return result
+	}
 
 	if _, err := os.Stat(filepath.Join(p.dir, hiddenFile)); err == nil {
 		result.Hidden = true

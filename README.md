@@ -15,7 +15,11 @@ directory, or to `-out FILE`, and its cells run on start.
 
 The Play button in `sherry edit` switches between editing and playing. Play
 hides the code and the editing tools; widgets, UI elements and outputs stay.
-`sherry play` stays in play mode and refuses saves.
+Play also hides anonymous cells: cells without widgets and without output,
+such as `A=123`. A cell that failed stays visible.
+`sherry play` stays in play mode, refuses saves and runs every cell on
+start (`-run=false` turns that off). A cell that waits for an input stops
+only itself and the cells that depend on it; the other cells run.
 
 The file stays a plain bash script that `bash file.sh` runs. Comment lines
 mark cells and widgets. On save, sherry wraps every cell except setup cells
@@ -117,6 +121,17 @@ functions are the cell's outputs. They are passed to later cells.
 - A change in the stdout of a cell reruns the next cell when it reads `$_`.
 - PTY cells never rerun on their own. They are marked stale instead.
 
+A cell waits while one of its inputs is unset. Before the condition and
+the body, sherry checks each input with `declare -p`. An unset input stops
+the run, and the cell gets the status `waiting` with the unset names. A
+cell that waits has no outputs, so the cells that read its outputs wait
+too. Setting the input, for example through a widget, runs the cell.
+
+Reads with a fallback (`${X:-}`, `${X-}`, `${X:=}`, `${X:+}`), reads in
+arithmetic and reads inside a function body do not count. A cell that
+calls `source`, `.` or `eval` never waits, because that code can set any
+variable.
+
 ## Widgets
 
 ```
@@ -127,6 +142,10 @@ functions are the cell's outputs. They are passed to later cells.
 # @select   NAME options=a,b,c default=b
 # @checkbox NAME default=false        # value is true or false
 ```
+
+A widget without `default=` has no value until the user sets it, and the
+cells that read it wait. Text inputs without a value send on Enter or
+blur only. The saved main block sets only the declared defaults.
 
 ## UI from bash
 

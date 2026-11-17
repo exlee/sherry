@@ -156,3 +156,67 @@ func BenchmarkAnalyze(b *testing.B) {
 		_ = shellast.Analyze(src)
 	}
 }
+
+// requiredForms read %s in a way that fails or misbehaves without a value.
+var requiredForms = []string{
+	`echo $%s`, `echo "${%s}"`, `x=$(echo "$%s")`, `[[ -n $%s ]] && echo y`, `echo ${#%s}`,
+	`echo "${%s:?}"`, `echo $(( $%s + 1 ))`, `cat <<EOF` + "\n$%s\nEOF",
+}
+
+// optionalForms read %s with a fallback, inside a function body, or in
+// arithmetic, where an unset name is 0.
+var optionalForms = []string{
+	`echo "${%s:-x}"`, `echo "${%s-}"`, `echo "${%s:+y}"`, `echo "${%s+y}"`, `: "${%s:=d}"`,
+	`f() { echo "$%s"; }`, `(( %s > 2 ))`, `echo $(( %s + 1 ))`, `%s+=1`,
+}
+
+// TestRequiredReads checks that a plain read makes the name required, and
+// that a required name is always an input.
+func TestRequiredReads(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		name := nameGen().Draw(t, "name")
+		src := fill(rapid.SampledFrom(requiredForms).Draw(t, "form"), name)
+
+		got := shellast.Analyze(src)
+		if !slices.Contains(got.Required, name) || !slices.Contains(got.Inputs, name) {
+			t.Fatalf("%q: required %v, inputs %v miss %s (%s)", src, got.Required, got.Inputs, name, got.Err)
+		}
+	})
+}
+
+// TestOptionalReads checks that reads that work without a value, and reads
+// after an assignment, do not make the name required.
+func TestOptionalReads(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		name := nameGen().Draw(t, "name")
+		src := fill(rapid.SampledFrom(optionalForms).Draw(t, "form"), name)
+
+		if rapid.Bool().Draw(t, "assigned first") {
+			src = fill(rapid.SampledFrom(assignForms).Draw(t, "assign"), name) + "\n" + fill(rapid.SampledFrom(requiredForms).Draw(t, "read"), name)
+		}
+
+		if got := shellast.Analyze(src); slices.Contains(got.Required, name) {
+			t.Fatalf("%q: required %v has %s", src, got.Required, name)
+		}
+	})
+}
+
+// TestDynamicHasNoRequired checks that a cell that sources or evals code has
+// no required inputs: that code can set any name.
+func TestDynamicHasNoRequired(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		name := nameGen().Draw(t, "name")
+		src := rapid.SampledFrom(shellast.Dynamic).Draw(t, "command") + " f\n" +
+			fill(rapid.SampledFrom(requiredForms).Draw(t, "form"), name)
+
+		if got := shellast.Analyze(src); len(got.Required) > 0 {
+			t.Fatalf("%q: required %v", src, got.Required)
+		}
+	})
+}

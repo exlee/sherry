@@ -2,7 +2,9 @@
 //
 // Inputs are the variables that a cell reads before it assigns them. Assigns
 // are the variables that a cell can set. Calls are the command names that the
-// cell runs, which can be functions defined by earlier cells.
+// cell runs, which can be functions defined by earlier cells. Required are
+// the inputs that the cell needs set: it reads them outside a function body
+// and without a fallback such as ${X:-}.
 package shellast
 
 import (
@@ -18,6 +20,7 @@ import (
 // Analysis is the static view of one cell.
 type Analysis struct {
 	Inputs    []string `json:"inputs"`
+	Required  []string `json:"required"`
 	Assigns   []string `json:"assigns"`
 	Functions []string `json:"functions"`
 	Calls     []string `json:"calls"`
@@ -33,11 +36,19 @@ const (
 	MapfileDefault = "MAPFILE"
 )
 
+// Dynamic lists the commands that can set variables the analysis cannot
+// see. A cell that calls one has no required inputs.
+var Dynamic = []string{"source", ".", "eval"} //nolint:gochecknoglobals // Read-only list.
+
 type analyzer struct {
-	refs  map[string]uint
-	defs  map[string]uint
-	funcs map[string]bool
-	calls map[string]bool
+	refs map[string]uint
+	// needs holds the first read of every name that needs a value.
+	needs map[string]uint
+	// bodies are the offsets of the function bodies seen so far.
+	bodies [][2]uint
+	defs   map[string]uint
+	funcs  map[string]bool
+	calls  map[string]bool
 }
 
 // Analyze parses src as bash and returns its inputs and outputs.
@@ -52,6 +63,7 @@ func Analyze(src string) Analysis {
 
 	state := &analyzer{
 		refs:  map[string]uint{},
+		needs: map[string]uint{},
 		defs:  map[string]uint{},
 		funcs: map[string]bool{},
 		calls: map[string]bool{},
@@ -64,6 +76,14 @@ func Analyze(src string) Analysis {
 	for name, at := range state.refs {
 		if def, ok := state.defs[name]; !ok || at < def {
 			result.Inputs = append(result.Inputs, name)
+		}
+	}
+
+	dynamic := slices.ContainsFunc(Dynamic, func(command string) bool { return state.calls[command] })
+
+	for name, at := range state.needs {
+		if def, ok := state.defs[name]; !dynamic && (!ok || at < def) {
+			result.Required = append(result.Required, name)
 		}
 	}
 
@@ -80,6 +100,7 @@ func Analyze(src string) Analysis {
 	}
 
 	slices.Sort(result.Inputs)
+	slices.Sort(result.Required)
 	slices.Sort(result.Assigns)
 	slices.Sort(result.Functions)
 	slices.Sort(result.Calls)
@@ -94,6 +115,35 @@ func (a *analyzer) ref(name string, pos syntax.Pos) {
 
 	if at, ok := a.refs[name]; !ok || pos.Offset() < at {
 		a.refs[name] = pos.Offset()
+	}
+}
+
+// need records a read that fails without a value. Reads inside a function
+// body run only when the function is called.
+func (a *analyzer) need(name string, pos syntax.Pos) {
+	if !words.IsIdent(name) {
+		return
+	}
+
+	at := pos.Offset()
+	for _, body := range a.bodies {
+		if at >= body[0] && at < body[1] {
+			return
+		}
+	}
+
+	if old, ok := a.needs[name]; !ok || at < old {
+		a.needs[name] = at
+	}
+}
+
+// fallbacks are the expansions that work without a value: ${X-}, ${X:-},
+// ${X=}, ${X:=}, ${X+} and ${X:+}.
+func fallbacks() map[syntax.ParExpOperator]bool {
+	return map[syntax.ParExpOperator]bool{
+		syntax.DefaultUnset: true, syntax.DefaultUnsetOrNull: true,
+		syntax.AssignUnset: true, syntax.AssignUnsetOrNull: true,
+		syntax.AlternateUnset: true, syntax.AlternateUnsetOrNull: true,
 	}
 }
 
@@ -133,6 +183,10 @@ func (a *analyzer) visit(node syntax.Node) bool {
 			a.def(node.Name.Value, node.Name.End())
 		}
 	case *syntax.FuncDecl:
+		if node.Body != nil {
+			a.bodies = append(a.bodies, [2]uint{node.Body.Pos().Offset(), node.Body.End().Offset()})
+		}
+
 		// The parser leaves Name nil for an anonymous function such as "()00".
 		for _, name := range append([]*syntax.Lit{node.Name}, node.Names...) {
 			if name != nil {
@@ -149,6 +203,10 @@ func (a *analyzer) visit(node syntax.Node) bool {
 func (a *analyzer) paramExp(node *syntax.ParamExp) {
 	if node.Param != nil {
 		a.ref(node.Param.Value, node.Param.Pos())
+
+		if !node.Excl && (node.Exp == nil || !fallbacks()[node.Exp.Op]) {
+			a.need(node.Param.Value, node.Param.Pos())
+		}
 	}
 
 	if node.Index != nil {
