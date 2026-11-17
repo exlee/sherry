@@ -41,7 +41,6 @@ header.top {
 
 .brand { font-weight: 700; letter-spacing: 0.02em; }
 #file { font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#saved { color: var(--muted); font-size: 12px; }
 .spacer { flex: 1; }
 
 #conn { width: 9px; height: 9px; border-radius: 50%; background: var(--warning); }
@@ -245,8 +244,7 @@ select, input, textarea {
 [data-mode="play"] .cell-tools,
 [data-mode="play"] .deps,
 [data-mode="play"] .cell-errors,
-[data-mode="play"] footer.add,
-[data-mode="play"] #saved { display: none !important; }
+[data-mode="play"] footer.add { display: none !important; }
 /* !important: the CodeMirror base theme sets display: flex !important. */
 [data-mode="play"] .marker { pointer-events: none; }
 [data-locked] #mode { display: none; }

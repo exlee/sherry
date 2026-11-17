@@ -62,7 +62,6 @@ class App implements CellHost {
   private reconnectDelay = RECONNECT_MIN;
   private readonly list = document.getElementById("cells") as HTMLElement;
   private readonly file = document.getElementById("file") as HTMLElement;
-  private readonly saved = document.getElementById("saved") as HTMLElement;
   private readonly conn = document.getElementById("conn") as HTMLElement;
   private readonly offline = document.getElementById("offline") as HTMLElement;
   private readonly themeSelect = document.getElementById("theme") as HTMLSelectElement;
@@ -119,7 +118,6 @@ class App implements CellHost {
   // CellHost
 
   changed(): void {
-    this.saved.textContent = "editing";
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.save(), SAVE_DELAY);
   }
@@ -128,7 +126,6 @@ class App implements CellHost {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     this.send({ type: "save", cells: this.cells.map((cell) => cell.source()) });
-    this.saved.textContent = "saved";
   }
 
   run(cell: Cell): void {
@@ -441,7 +438,6 @@ class App implements CellHost {
     this.values = hello.notebook.values;
     this.cells = hello.notebook.cells.map((view) => new Cell(view, this, this.values));
     this.renderOrder();
-    this.saved.textContent = "saved";
     this.locked = hello.play;
     if (this.locked) document.documentElement.dataset.locked = "";
     this.setPlay(this.locked || this.play);

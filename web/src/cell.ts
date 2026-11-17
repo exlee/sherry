@@ -13,6 +13,7 @@ import { TerminalOutput, TextOutput } from "./output.ts";
 import { WidgetPanel, type SetValue } from "./widgets.ts";
 import { isAnonymous } from "./anonymous.ts";
 import { conditionPassed } from "./condition.ts";
+import { statusText } from "./status.ts";
 import type { SetUIValue } from "./elements.ts";
 
 const highlight = HighlightStyle.define([
@@ -139,7 +140,6 @@ export class Cell {
     head.className = "cell-head";
     this.marker.className = "marker";
     this.marker.spellcheck = false;
-    this.marker.placeholder = "top of file (no marker)";
     this.marker.value = view.marker.replace(/\r?\n$/, "");
     this.marker.addEventListener("input", () => host.changed());
     this.status.className = "status";
@@ -394,13 +394,12 @@ export class Cell {
   }
 
   private renderStatus(): void {
-    const { status, exit, missing } = this.view;
+    const { status } = this.view;
     this.root.dataset.status = status;
     this.root.toggleAttribute("data-anonymous", isAnonymous(this.view));
     this.condPassed = conditionPassed(this.condPassed, this.view);
     this.root.toggleAttribute("data-undecided", !this.condPassed && status !== "hidden");
-    if (status === "waiting" && missing?.length) this.status.textContent = `waiting for ${missing.map((name) => `$${name}`).join(" ")}`;
-    else this.status.textContent = exit !== undefined && status !== "running" ? `${status} · exit ${exit}` : status;
+    this.status.textContent = statusText(this.view);
   }
 
   private renderTags(): void {
