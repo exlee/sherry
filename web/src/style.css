@@ -48,6 +48,18 @@ header.top {
 #conn[data-state="open"] { background: var(--success); }
 #conn[data-state="closed"] { background: var(--danger); }
 
+#offline {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 8px 16px;
+  background: var(--danger);
+  color: var(--bg);
+  text-align: center;
+  z-index: 30;
+}
+
 #error {
   position: fixed;
   bottom: 16px;

@@ -62,6 +62,7 @@ class App implements CellHost {
   private readonly file = document.getElementById("file") as HTMLElement;
   private readonly saved = document.getElementById("saved") as HTMLElement;
   private readonly conn = document.getElementById("conn") as HTMLElement;
+  private readonly offline = document.getElementById("offline") as HTMLElement;
   private readonly themeSelect = document.getElementById("theme") as HTMLSelectElement;
   private readonly errorBar = document.getElementById("error") as HTMLElement;
   private readonly bashWarning = document.getElementById("bash-warning") as HTMLElement;
@@ -375,11 +376,13 @@ class App implements CellHost {
       this.reconnectDelay = RECONNECT_MIN;
       this.conn.dataset.state = "open";
       this.conn.title = "connected";
+      this.offline.hidden = true;
     });
     socket.addEventListener("message", (message) => this.receive(JSON.parse(String(message.data)) as Hello | KernelEvent));
     socket.addEventListener("close", () => {
       this.conn.dataset.state = "closed";
       this.conn.title = "disconnected, reconnecting";
+      this.offline.hidden = false;
       window.setTimeout(() => this.connect(), this.reconnectDelay);
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX);
     });

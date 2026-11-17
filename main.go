@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -59,6 +60,9 @@ const newFileMode = 0o600
 
 // ReadHeaderTimeout bounds the request headers of the editor.
 const ReadHeaderTimeout = 10 * time.Second
+
+// defaultAddr is the listen address when -addr is not given.
+const defaultAddr = "127.0.0.1:0"
 
 // ShutdownGrace bounds the HTTP shutdown.
 const ShutdownGrace = 3 * time.Second
@@ -264,7 +268,7 @@ func parseEditFlags(command string, args []string, tutorial, run bool, stderr io
 
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&opts.addr, "addr", "127.0.0.1:0", "listen address")
+	flags.StringVar(&opts.addr, "addr", defaultAddr, "listen address; the default tries a port derived from FILE first")
 	flags.StringVar(&opts.theme, "theme", theme.Default, "color theme (see `sherry themes`)")
 	flags.StringVar(&opts.bash, "bash", "bash", "bash executable")
 	flags.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
@@ -446,14 +450,24 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 	cfg := kernel.Config{Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Emit: hub.Emit}
 	k := kernel.New(cfg, src)
 
-	srv, err := server.New(server.Config{Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme, Play: opts.play})
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		k.Close()
 
 		return fmt.Errorf("edit: %w", err)
 	}
 
-	serveErr := serve(ctx, srv, k, opts, stdout)
+	srv, err := server.New(server.Config{
+		Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme, Play: opts.play,
+		Token: server.TokenFor(abs, time.Now()),
+	})
+	if err != nil {
+		k.Close()
+
+		return fmt.Errorf("edit: %w", err)
+	}
+
+	serveErr := serve(ctx, srv, k, opts, abs, stdout)
 
 	if !k.Close() {
 		return errors.Join(serveErr, stuck(stderr))
@@ -478,10 +492,10 @@ func stuck(stderr io.Writer) error {
 	return errStuck
 }
 
-func serve(ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editFlags, stdout io.Writer) error {
-	var lc net.ListenConfig
-
-	listener, err := lc.Listen(ctx, "tcp", opts.addr)
+func serve(
+	ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editFlags, abs string, stdout io.Writer,
+) error {
+	listener, err := listen(ctx, opts.addr, abs)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -523,6 +537,21 @@ func serve(ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editF
 	}
 
 	return nil
+}
+
+// listen opens addr. For the default address it first tries the port of
+// the notebook at abs, so that a reopened tab finds a restarted sherry.
+func listen(ctx context.Context, addr, abs string) (net.Listener, error) {
+	var config net.ListenConfig
+
+	if addr == defaultAddr {
+		preferred := net.JoinHostPort("127.0.0.1", strconv.Itoa(server.PortFor(abs)))
+		if listener, err := config.Listen(ctx, "tcp", preferred); err == nil {
+			return listener, nil
+		}
+	}
+
+	return config.Listen(ctx, "tcp", addr) //nolint:wrapcheck // serve wraps it.
 }
 
 func readOrCreate(path string) (string, error) {

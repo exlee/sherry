@@ -8,8 +8,10 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,7 +32,13 @@ import (
 //go:embed dist
 var dist embed.FS
 
-// tokenBytes is the size of a random access token.
+// PortBase and PortRange bound the port that PortFor picks.
+const (
+	PortBase  = 20000
+	PortRange = 10000
+)
+
+// tokenBytes is the size of an access token.
 const tokenBytes = 16
 
 // CookieName is the cookie that holds the access token.
@@ -235,6 +243,23 @@ type Config struct {
 	Token string
 	// Play serves the notebook read-only, without the code.
 	Play bool
+}
+
+// TokenFor returns the access token of the notebook at the absolute path abs
+// on the date of day. The token stays the same for one notebook through one
+// day, so an open tab can reconnect to a restarted sherry.
+func TokenFor(abs string, day time.Time) string {
+	sum := sha256.Sum256([]byte(abs + "\x00" + day.Format(time.DateOnly)))
+
+	return hex.EncodeToString(sum[:tokenBytes])
+}
+
+// PortFor returns the port that sherry tries first for the notebook at the
+// absolute path abs, so that a restarted sherry has the same URL.
+func PortFor(abs string) int {
+	sum := sha256.Sum256([]byte(abs))
+
+	return PortBase + int(binary.BigEndian.Uint16(sum[:]))%PortRange
 }
 
 // New returns the editor handler.
