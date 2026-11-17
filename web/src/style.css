@@ -164,6 +164,11 @@ select, input, textarea {
 .cell-tools .btn { padding: 2px 7px; }
 
 .deps { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 10px; }
+:root:not([data-debug]) .deps { display: none; }
+.settings { position: relative; }
+.settings-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; padding: 8px 12px; white-space: nowrap; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+.settings-menu[hidden] { display: none; }
+.settings-menu label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .dep-list { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .dep-list:empty { display: none; }
 .deps:has(.dep-list:not(:empty)) { padding-bottom: 6px; }

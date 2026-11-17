@@ -132,6 +132,13 @@ try {
   await navigate(uiURL);
   await waitFor(cdp, sessionId, `document.querySelector('.ui-form form[action^="https://duckduckgo.com"]')`, "sherry ui form rendered");
   await waitFor(cdp, sessionId, `document.querySelector('a.ui-link') && document.querySelector('iframe.ui-html')`, "sherry ui link and html rendered");
+  // The reads and sets chips are internal details: only Debug shows them.
+  const depsShown = `[...document.querySelectorAll(".deps")].some((el) => el.offsetParent !== null)`;
+  await waitFor(cdp, sessionId, `document.querySelector(".dep-list .chip") && !(${depsShown})`, "reads and sets chips hidden without debug");
+  await cdp.send("Runtime.evaluate", { expression: `document.getElementById("settings").click(); document.getElementById("debug").click()` }, sessionId);
+  await waitFor(cdp, sessionId, depsShown, "Debug in the gear menu shows the chips");
+  await cdp.send("Runtime.evaluate", { expression: `document.getElementById("debug").click(); document.body.click()` }, sessionId);
+  await waitFor(cdp, sessionId, `!(${depsShown}) && document.getElementById("settings-menu").hidden`, "Debug off hides the chips; an outside click closes the menu");
   await waitFor(
     cdp,
     sessionId,

@@ -16,6 +16,7 @@ const RECONNECT_MIN = 250;
 const RECONNECT_MAX = 5000;
 const THEME_KEY = "sherry.theme";
 const OUTLINE_KEY = "sherry.outline";
+const DEBUG_KEY = "sherry.debug";
 // Headings of rendered markdown output that make the outline.
 const HEADINGS = ".output-markdown :is(h1, h2, h3, h4, h5, h6)";
 // A heading counts as reached this many pixels below the header.
@@ -97,6 +98,7 @@ class App implements CellHost {
     });
     window.addEventListener("beforeunload", () => this.flushSave());
     this.outlineToggle.addEventListener("click", () => this.showOutline(!document.body.classList.contains("outline-open"), true));
+    this.startSettings();
     const stored = storageGet(OUTLINE_KEY);
     this.showOutline(stored === null ? window.innerWidth >= OUTLINE_MIN_WIDTH : stored === "1", false);
     new ResizeObserver(() => document.documentElement.style.setProperty("--header-h", `${this.header.offsetHeight}px`)).observe(this.header);
@@ -531,6 +533,27 @@ class App implements CellHost {
     const headings = this.headings.map((node) => ({ level: Number(node.tagName.slice(1)), text: node.textContent ?? "" }));
     this.outline.render(outlineEntries(fileTitle(preamble, this.fileName), headings));
     this.scheduleSpy();
+  }
+
+  // startSettings wires the gear menu. Debug shows what cells read and set.
+  private startSettings(): void {
+    const button = document.getElementById("settings") as HTMLButtonElement;
+    const menu = document.getElementById("settings-menu") as HTMLElement;
+    const debug = document.getElementById("debug") as HTMLInputElement;
+    const open = (on: boolean): void => {
+      menu.hidden = !on;
+      button.setAttribute("aria-expanded", String(on));
+    };
+    button.addEventListener("click", () => open(menu.hidden));
+    document.addEventListener("click", (event) => {
+      if (!menu.hidden && !(event.target as Element | null)?.closest(".settings")) open(false);
+    });
+    debug.checked = storageGet(DEBUG_KEY) === "1";
+    document.documentElement.toggleAttribute("data-debug", debug.checked);
+    debug.addEventListener("change", () => {
+      document.documentElement.toggleAttribute("data-debug", debug.checked);
+      storageSet(DEBUG_KEY, debug.checked ? "1" : "0");
+    });
   }
 
   private showOutline(open: boolean, remember: boolean): void {

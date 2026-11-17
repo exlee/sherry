@@ -18,6 +18,12 @@
       <button id="run-all" class="btn primary" type="button" title="Run every cell">Run all</button>
       <select id="theme" title="Theme"></select>
       <button id="shortcuts" class="btn" type="button" title="Keyboard shortcuts">?</button>
+      <span class="settings">
+        <button id="settings" class="btn" type="button" title="Settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu">⚙</button>
+        <div id="settings-menu" class="settings-menu" hidden>
+          <label title="Show the variables and functions that each cell reads and sets"><input id="debug" type="checkbox" /> Debug</label>
+        </div>
+      </span>
       <span id="conn" title="connecting"></span>
     </header>
     <div class="layout">
