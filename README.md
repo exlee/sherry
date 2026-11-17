@@ -23,43 +23,46 @@ only itself and the cells that depend on it; the other cells run.
 
 The file stays a plain bash script that `bash file.sh` runs. Comment lines
 mark cells and widgets. On save, sherry wraps every cell except setup cells
-in a function and writes a `# %% main:` block at the end. The block sets
-the widget defaults that the environment does not set, then calls the
-cells in order. A cell with a condition runs only when the condition
-succeeds. The cells share one shell, so variables flow from cell to cell, and
+in a function, closes it with a `# %% cellend` marker and writes a
+`# %% main:` block at the end. The block sets the widget defaults that the
+environment does not set, then runs the cells in order with `run NAME`. A
+cell with a condition runs only when the condition succeeds. The cells share one shell, so variables flow from cell to cell, and
 `$_` and `${CELL[name]}` hold the stdout of earlier cells.
 
 ```bash
 # %% setup:
 set -o pipefail
 
-# %% cell: fetch
+# %% cell fetch:
 cell_fetch() {
 # @slider COUNT min=1 max=50 default=10
 # @text QUERY default="golang"
 RESULTS=$(curl -s "https://api.example.test?q=$QUERY&n=$COUNT")
 }
+# %% cellend fetch: inputs=COUNT,QUERY outputs=RESULTS
 
-# %% cell: show if [[ -n $RESULTS ]]
+# %% cell show: if=[[ -n $RESULTS ]]
 cell_show() {
 echo "$RESULTS" | jq .
 sherry ui form target=https://duckduckgo.com/ q="$QUERY"
 }
+# %% cellend show: inputs=QUERY,RESULTS outputs=
 
 # %% main:
-declare -A CELL=() 2>/dev/null || true
-__sherry_cell() { ...; }    # runs a cell, sets $_ and CELL[name]
+run() { ...; }              # generated, see below
 [ -n "${COUNT+set}" ] || COUNT=10
 export COUNT
 [ -n "${QUERY+set}" ] || QUERY=golang
 export QUERY
-__sherry_cell fetch cell_fetch
-if [[ -n $RESULTS ]]; then __sherry_cell show cell_show; else __sherry_last=; fi
+run fetch
+run show
+__sherry_end                # reports the cells that still wait
 ```
 
 The editor shows the cell bodies without the function lines, and sherry
 rewrites the main block on every save. Files without the functions still
-load, and the next save converts them. The function name is `cell_` and
+load, and so do markers in the old form (`# %% cell: NAME if COND`); the
+next save converts them. The function name is `cell_` and
 the cell name, with other characters than letters, digits and `_` replaced
 by `_`.
 
@@ -67,15 +70,28 @@ Inside sherry, a cell also runs as a function call, so `declare` and
 `local` make function-local variables in both places. A plain script run
 has no `sherry` command; it exists only inside sherry.
 
+The `cellend` marker lists the inputs and the outputs of the cell. Inputs
+are the variables that the cell reads before it assigns them, without a
+fallback (see Reactivity). Outputs come from the last run in sherry when the
+cell ran, and else from the analysis: the variables that the cell assigns
+and the functions that it defines.
+
+`run NAME` checks the inputs of the cell. When an input is unset, the cell
+waits in a queue. After every cell that runs, the queued cells whose inputs
+are now set run, until none can. Then `run` checks the condition, sets
+`$_`, runs the cell and stores its stdout in `CELL[NAME]`. The last line of
+the main block prints each cell that still waits, with the unset inputs, and
+the script exits with status 1. A cell without a name runs as `run INDEX`.
+
 ## Cells
 
 | Marker | Runs |
 | --- | --- |
-| `# %% cell: NAME` | in a fresh bash, output shown as text |
+| `# %% cell NAME:` | in a fresh bash, output shown as text |
 | `# %% setup:` | before every cell |
-| `# %% pty: NAME` | in a terminal (xterm.js), interactive |
+| `# %% pty NAME:` | in a terminal (xterm.js), interactive |
 
-`type=` overrides the prefix: `# %% cell: shell type=pty`.
+`type=` overrides the prefix: `# %% cell shell: type=pty`.
 
 Every run is a fresh bash process in the notebook directory. Before the
 body runs, sherry exports the widget values, sources the setup cells and
@@ -88,18 +104,17 @@ cells and hidden cells have no entry. A change in the stdout of a cell
 reruns the later cells that read `CELL`. `CELL` is an associative array,
 so it needs bash 4 or later (`--bash`).
 
-`$_` and `CELL` also work in a plain `bash file.sh` run. The main block
-runs each cell through a helper that tees the stdout of the cell and stores
-it. A PTY cell runs without the helper, so its stdout stays a terminal and
-it leaves no entry. With bash 3, only `$_` works.
+`$_` and `CELL` also work in a plain `bash file.sh` run, through `run`. A
+PTY cell runs without capture, so its stdout stays a terminal and it leaves
+no entry. With bash 3, only `$_` works.
 
 ## Tags and conditions
 
 ```bash
-# %% cell: who
+# %% cell who:
 # @option ROLE options=devops,vendor-admin
 
-# %% cell: deploy tags=devops,sre if [[ $ROLE == devops ]]
+# %% cell deploy: tags=devops,sre if=[[ $ROLE == devops ]]
 ```
 
 `tags=` is a comma-separated list. The page header has a button per tag.
@@ -107,9 +122,9 @@ With tags selected, the page shows only the cells that have a selected tag;
 cells without tags always show. The selection is in the URL hash, for
 example `#tags=devops`, so a link can carry it.
 
-`if` starts a bash condition that runs to the end of the marker line. The
-main block runs the same condition when the file runs as a script. A
-quoted `if` stays part of the name or a value. Setup cells take no
+`if=` holds a bash condition that runs to the end of the marker line, so it
+needs no quotes. `run` checks the same condition when the file runs as a
+script. A quoted `if=` stays part of a value. Setup cells take no
 condition.
 
 The condition runs before the body, in a subshell, after the widgets, setup

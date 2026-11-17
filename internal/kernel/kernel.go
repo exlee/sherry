@@ -449,7 +449,28 @@ func (k *Kernel) Save(inputs []CellInput) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	src, err := notebook.Save(k.replace(inputs))
+	raw := k.replace(inputs)
+
+	// The outputs of the last run replace the outputs from the analysis.
+	runs := map[int][]string{}
+
+	for index, c := range k.cells {
+		if !c.hasDelta {
+			continue
+		}
+
+		keys := c.delta.Keys()
+		names := make([]string, 0, len(keys))
+
+		for _, key := range keys {
+			names = append(names, key.Name)
+		}
+
+		slices.Sort(names)
+		runs[index] = slices.Compact(names)
+	}
+
+	src, err := notebook.SaveOutputs(raw, runs)
 	if err != nil {
 		return fmt.Errorf("save: %w", err)
 	}

@@ -40,9 +40,14 @@ const (
 	TagsAttr = "tags"
 )
 
-// CondKeyword starts the condition at the end of a marker:
+// CondKeyword starts the condition in the old marker form:
 // "# %% cell: deploy if [[ $ROLE == devops ]]".
 const CondKeyword = "if"
+
+// CondAttr holds the condition at the end of a marker:
+// "# %% cell deploy: if=[[ $ROLE == devops ]]". The value is bash and runs
+// to the end of the line, so it needs no quotes.
+const CondAttr = "if"
 
 // Errors for marker parsing.
 var (
@@ -59,6 +64,8 @@ var (
 	// condRe finds a candidate condition keyword: a separate word with text
 	// after it.
 	condRe = regexp.MustCompile(`(?:^|[ \t])` + CondKeyword + `[ \t]+\S`)
+	// condAttrRe finds a candidate if= attribute.
+	condAttrRe = regexp.MustCompile(`(?:^|[ \t])` + CondAttr + `=`)
 )
 
 // Cell is one raw section of a notebook.
@@ -95,9 +102,26 @@ func (h Header) Tags() []string {
 }
 
 // splitCond cuts the condition off the marker text. The condition starts at
-// the first unquoted "if" word with text after it: the text before that
-// word must split into words on its own.
+// the first unquoted if= attribute, or in the old form at the first unquoted
+// "if" word with text after it: the text before must split into words on
+// its own. A quoted if= value that is one word loses its quotes.
 func splitCond(text string) (string, string) {
+	for _, loc := range condAttrRe.FindAllStringIndex(text, -1) {
+		start := loc[0] + strings.Index(text[loc[0]:], CondAttr+"=")
+
+		prefix := text[:start]
+		if _, err := words.Split(prefix); err != nil {
+			continue
+		}
+
+		cond := strings.TrimSpace(text[start+len(CondAttr)+1:])
+		if list, err := words.Split(cond); err == nil && len(list) == 1 && strings.ContainsAny(cond[:1], `'"`) {
+			cond = list[0]
+		}
+
+		return prefix, cond
+	}
+
 	for _, loc := range condRe.FindAllStringIndex(text, -1) {
 		start := loc[0] + strings.Index(text[loc[0]:], CondKeyword)
 
@@ -203,12 +227,7 @@ func ParseMarker(marker string) (Header, error) {
 		return header, fmt.Errorf("marker: %w", err)
 	}
 
-	if len(list) > 0 {
-		if kind, ok := strings.CutSuffix(list[0], ":"); ok {
-			header.Kind = Kind(kind)
-			list = list[1:]
-		}
-	}
+	list = markerHeadWords(&header, list)
 
 	var extra []string
 
@@ -247,6 +266,25 @@ func ParseMarker(marker string) (Header, error) {
 	return header, nil
 }
 
+// markerHeadWords sets the kind and the name of header from the words
+// before the colon and returns the words after it: "kind name: ...", or
+// "kind: ..." where the old form may name the cell after the colon.
+func markerHeadWords(header *Header, list []string) []string {
+	switch {
+	case len(list) > 0 && strings.HasSuffix(list[0], ":"):
+		header.Kind = Kind(strings.TrimSuffix(list[0], ":"))
+
+		return list[1:]
+	case len(list) > 1 && strings.HasSuffix(list[1], ":") && !strings.Contains(list[0], "="):
+		header.Kind = Kind(list[0])
+		header.Name = strings.TrimSuffix(list[1], ":")
+
+		return list[2:]
+	}
+
+	return list
+}
+
 // FormatMarker writes header as a marker line with a trailing newline.
 func FormatMarker(header Header) (string, error) {
 	kind := header.Kind
@@ -254,25 +292,12 @@ func FormatMarker(header Header) (string, error) {
 		kind = KindCell
 	}
 
-	parts := []string{MarkerPrefix, string(kind) + ":"}
-
-	if header.Name != "" {
-		if strings.Contains(header.Name, "=") || strings.HasSuffix(header.Name, ":") {
-			return "", fmt.Errorf("%q: %w", header.Name, ErrBadName)
-		}
-
-		quoted, err := words.Quote(header.Name)
-		if err != nil {
-			return "", fmt.Errorf("marker name: %w", err)
-		}
-
-		// A bare keyword name would start a condition.
-		if quoted == CondKeyword {
-			quoted = "'" + quoted + "'"
-		}
-
-		parts = append(parts, quoted)
+	head, err := markerHead(string(kind), header.Name)
+	if err != nil {
+		return "", err
 	}
+
+	parts := []string{head}
 
 	keys := make([]string, 0, len(header.Attrs))
 	for key := range header.Attrs {
@@ -299,10 +324,28 @@ func FormatMarker(header Header) (string, error) {
 			return "", fmt.Errorf("%q: %w", cond, ErrMultiLineCond)
 		}
 
-		parts = append(parts, CondKeyword, cond)
+		parts = append(parts, CondAttr+"="+cond)
 	}
 
 	return strings.Join(parts, " ") + "\n", nil
+}
+
+// markerHead writes "# %% kind name:", or "# %% kind:" without a name.
+func markerHead(kind, name string) (string, error) {
+	if name == "" {
+		return MarkerPrefix + " " + kind + ":", nil
+	}
+
+	if strings.Contains(name, "=") || strings.HasSuffix(name, ":") {
+		return "", fmt.Errorf("%q: %w", name, ErrBadName)
+	}
+
+	quoted, err := words.Quote(name)
+	if err != nil {
+		return "", fmt.Errorf("marker name: %w", err)
+	}
+
+	return MarkerPrefix + " " + kind + " " + quoted + ":", nil
 }
 
 // Spaced returns cells with a blank line at the end of every body that

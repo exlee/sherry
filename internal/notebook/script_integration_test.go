@@ -178,3 +178,49 @@ func TestSavedScriptCellOutputs(t *testing.T) {
 		}
 	})
 }
+
+// TestSavedScriptDefersCells checks that run defers a cell whose inputs are
+// unset, runs the cell once a later cell sets them, and that the script
+// reports a cell that still waits at the end with a failed exit status.
+func TestSavedScriptDefersCells(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		value := rapid.StringMatching(`[a-z]{1,6}`).Draw(rt, "value")
+		blocked := rapid.Bool().Draw(rt, "blocked")
+
+		cells := []notebook.Cell{
+			{Marker: "# %% cell reader:\n", Body: "echo \"read $X\"\n"},
+			{Marker: "# %% cell writer:\n", Body: "X=" + value + "\necho wrote\n"},
+			{Marker: "# %% cell quote:\n", Body: "echo \"quote ${CELL[reader]}\"\n"},
+		}
+
+		if blocked {
+			cells = append(cells, notebook.Cell{Marker: "# %% cell stuck:\n", Body: "echo \"$NEVER_SET\"\n"})
+		}
+
+		src, err := notebook.Save(cells)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		var stderr strings.Builder
+
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", src)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		cmd.Stderr = &stderr
+
+		out, err := cmd.Output()
+		if blocked != (err != nil) {
+			rt.Fatalf("blocked=%v, err %v\n%s\n%s", blocked, err, stderr.String(), src)
+		}
+
+		if want := "wrote\nread " + value + "\nquote read " + value + "\n"; string(out) != want {
+			rt.Fatalf("stdout %q, want %q\n%s", out, want, src)
+		}
+
+		if blocked && !strings.Contains(stderr.String(), "NEVER_SET") {
+			rt.Fatalf("stderr %q does not name the missing input", stderr.String())
+		}
+	})
+}

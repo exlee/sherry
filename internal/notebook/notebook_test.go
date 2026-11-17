@@ -11,6 +11,7 @@ import (
 	"pgregory.net/rapid"
 
 	"axk.sh/sherry/internal/notebook"
+	"axk.sh/sherry/internal/words"
 )
 
 // lineGen draws notebook lines, biased toward markers and widget lines.
@@ -110,7 +111,7 @@ func TestCellsStartAtMarkers(t *testing.T) {
 func headerGen() *rapid.Generator[notebook.Header] {
 	return rapid.Custom(func(t *rapid.T) notebook.Header {
 		attrs := rapid.MapOfN(
-			rapid.StringMatching(`[a-z_][a-z0-9_]{0,6}`).Filter(func(s string) bool { return s != notebook.TypeAttr }),
+			rapid.StringMatching(`[a-z_][a-z0-9_]{0,6}`).Filter(func(s string) bool { return s != notebook.TypeAttr && s != notebook.CondAttr }),
 			rapid.StringMatching(`[^\x00]{0,10}`),
 			0, 4,
 		).Draw(t, "attrs")
@@ -572,6 +573,79 @@ func TestToggleIsBoolean(t *testing.T) {
 
 		if widget.Default() != notebook.CheckboxOff {
 			t.Fatalf("default %q", widget.Default())
+		}
+	})
+}
+
+// legacyMarker writes header in the old form, "# %% kind: name attrs if
+// cond", which files saved before the cellend markers use.
+func legacyMarker(t *rapid.T, header notebook.Header) string {
+	parts := []string{notebook.MarkerPrefix, string(header.Kind) + ":"}
+
+	if header.Name != "" {
+		quoted, err := words.Quote(header.Name)
+		if err != nil {
+			t.Skip("unquotable name")
+		}
+
+		if quoted == notebook.CondKeyword {
+			quoted = "'" + quoted + "'"
+		}
+
+		parts = append(parts, quoted)
+	}
+
+	for _, key := range slices.Sorted(maps.Keys(header.Attrs)) {
+		quoted, err := words.Quote(header.Attrs[key])
+		if err != nil {
+			t.Skip("unquotable attr")
+		}
+
+		parts = append(parts, key+"="+quoted)
+	}
+
+	if header.Cond != "" {
+		parts = append(parts, notebook.CondKeyword, header.Cond)
+	}
+
+	return strings.Join(parts, " ") + "\n"
+}
+
+// TestLegacyMarkerParses checks that a marker in the old form parses to
+// the same header as the marker that FormatMarker writes, and that the
+// condition is written as the if= attribute.
+func TestLegacyMarkerParses(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		header := headerGen().Draw(t, "header")
+		if header.Kind != notebook.KindSetup {
+			header.Cond = rapid.SampledFrom([]string{"", `[[ $ROLE == devops ]]`, `test -n "$X"`, notebook.CondKeyword + ` true; then :; fi`}).Draw(t, "cond")
+		}
+
+		canonical, err := notebook.FormatMarker(header)
+		if err != nil {
+			t.Skip("unquotable header")
+		}
+
+		if header.Cond != "" && !strings.Contains(canonical, notebook.CondAttr+"="+header.Cond) {
+			t.Fatalf("%q does not write the condition as %s=", canonical, notebook.CondAttr)
+		}
+
+		want, err := notebook.ParseMarker(canonical)
+		if err != nil {
+			t.Fatalf("parse %q: %v", canonical, err)
+		}
+
+		legacy := legacyMarker(t, header)
+
+		got, err := notebook.ParseMarker(legacy)
+		if err != nil {
+			t.Fatalf("parse %q: %v", legacy, err)
+		}
+
+		if got.Kind != want.Kind || got.Name != want.Name || got.Cond != want.Cond || !maps.Equal(got.Attrs, want.Attrs) {
+			t.Fatalf("%q parsed to %+v, %q to %+v", legacy, got, canonical, want)
 		}
 	})
 }

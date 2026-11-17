@@ -12,6 +12,7 @@ import (
 	"axk.sh/sherry/internal/kernel"
 	"axk.sh/sherry/internal/notebook"
 	"axk.sh/sherry/internal/runner"
+	"axk.sh/sherry/internal/shellast"
 )
 
 const reactiveNotebook = `#!/usr/bin/env bash
@@ -182,7 +183,10 @@ func TestSaveKeepsOutputs(t *testing.T) {
 	}
 
 	for i, input := range inputs {
-		if loaded[i].Marker != input.Marker || notebook.Canonical(loaded[i].Body) != notebook.Canonical(input.Body) {
+		got, _ := notebook.ParseMarker(loaded[i].Marker)
+		want, _ := notebook.ParseMarker(input.Marker)
+
+		if got.Name != want.Name || got.Kind != want.Kind || got.Cond != want.Cond || notebook.Canonical(loaded[i].Body) != notebook.Canonical(input.Body) {
 			t.Fatalf("cell %d loads as %+v, want %+v", i, loaded[i], input)
 		}
 	}
@@ -523,5 +527,52 @@ func TestWidgetExprsFollowCells(t *testing.T) {
 
 	if pick := widgetOf(k.Snapshot(), "PICK"); !slices.Equal(pick.Options(), []string{"gamma", "beta"}) {
 		t.Fatalf("PICK options after change %v", pick.Options())
+	}
+}
+
+// TestSaveWritesRunOutputs checks that the cellend marker of a cell that ran
+// lists the outputs of the run, also those the analysis cannot see, and
+// that a cell that did not run lists the outputs from the analysis.
+func TestSaveWritesRunOutputs(t *testing.T) {
+	t.Parallel()
+
+	k, rec := openSource(t, "# %% cell hidden:\neval 'SECRET=1'\n\n# %% cell plain:\nPLAIN=1\n")
+	snap := k.Snapshot()
+	cell := ids(snap)
+
+	if err := k.Run(cell["hidden"], runner.Size{}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.waitIdle(t, cell["hidden"])
+
+	inputs := make([]kernel.CellInput, 0, len(snap.Cells))
+	for _, view := range snap.Cells {
+		inputs = append(inputs, kernel.CellInput{ID: view.ID, Marker: view.Marker, Body: view.Body})
+	}
+
+	if err := k.Save(inputs); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := os.ReadFile(k.Snapshot().File)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ends := map[string][]string{}
+
+	for _, raw := range notebook.Parse(string(saved)) {
+		if end, ok := notebook.ParseEnd(raw.Marker); ok {
+			ends[end.Name] = end.Outputs
+		}
+	}
+
+	if !slices.Contains(ends["hidden"], "SECRET") {
+		t.Fatalf("hidden outputs %q, want the run outputs\n%s", ends["hidden"], saved)
+	}
+
+	if want := notebook.Outputs(shellast.Analyze("PLAIN=1\n")); !slices.Equal(ends["plain"], want) {
+		t.Fatalf("plain outputs %q, want %q", ends["plain"], want)
 	}
 }

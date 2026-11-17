@@ -162,7 +162,7 @@ class App implements CellHost {
   }
 
   // insert adds a cell at index and starts editing it.
-  private insert(index: number, marker = `# %% cell: ${shortName(new Set(this.cells.map((c) => c.view.header.name)))}\n`, body = ""): Cell {
+  private insert(index: number, marker = `# %% cell ${shortName(new Set(this.cells.map((c) => c.view.header.name)))}:\n`, body = ""): Cell {
     const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const view: CellView = {
       id,
