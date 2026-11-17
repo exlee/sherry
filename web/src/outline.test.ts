@@ -8,17 +8,29 @@ const heading = fc.record({ level: fc.integer({ min: 1, max: 6 }), text: word })
 
 test("title is the first comment line after the shebang", () => {
   fc.assert(
-    fc.property(word, word, fc.array(word), (title, fallback, rest) => {
+    fc.property(word, fc.array(word), (title, rest) => {
       const preamble = ["#!/usr/bin/env bash", `# ${title}`, ...rest.map((line) => `# ${line}`)].join("\n");
-      assert.equal(fileTitle(preamble, fallback), title);
+      assert.equal(fileTitle(preamble), title);
     }),
   );
 });
 
-test("title falls back when the preamble has no comment text", () => {
+test("no title when the preamble has no comment text", () => {
   fc.assert(
-    fc.property(word, fc.constantFrom("", "#!/bin/bash", "#!/bin/bash\n#\n\n", "echo hi"), (fallback, preamble) => {
-      assert.equal(fileTitle(preamble, fallback), fallback);
+    fc.property(fc.constantFrom("", "#!/bin/bash", "#!/bin/bash\n#\n\n", "echo hi"), (preamble) => {
+      assert.equal(fileTitle(preamble), undefined);
+    }),
+  );
+});
+
+test("entries: without a title, only the headings", () => {
+  fc.assert(
+    fc.property(fc.array(heading), (headings) => {
+      const entries = outlineEntries(undefined, headings);
+      assert.deepEqual(
+        entries.map((e) => e.text),
+        headings.map((h) => h.text),
+      );
     }),
   );
 });

@@ -78,7 +78,8 @@ class App implements CellHost {
   private readonly outline = new Outline(document.getElementById("outline") as HTMLElement, (index) => this.jump(index));
   private spyFrame = 0;
   private outlineFrame = 0;
-  private fileName = "";
+  // titled is true when the outline starts with the file title entry.
+  private titled = false;
   // Scroll targets of the outline entries after the title.
   private headings: HTMLElement[] = [];
   private readonly modeButton = document.getElementById("mode") as HTMLButtonElement;
@@ -439,7 +440,6 @@ class App implements CellHost {
 
     const name = hello.notebook.file.split("/").pop() ?? hello.notebook.file;
     this.file.textContent = name;
-    this.fileName = name;
     this.file.title = hello.notebook.file;
     document.title = `${name} · sherry`;
     this.showBash(hello.notebook.bash);
@@ -543,7 +543,9 @@ class App implements CellHost {
     const top = this.cells[0]?.source();
     const preamble = top && top.marker === "" ? top.body : "";
     const headings = this.headings.map((node) => ({ level: Number(node.tagName.slice(1)), text: node.textContent ?? "" }));
-    this.outline.render(outlineEntries(fileTitle(preamble, this.fileName), headings));
+    const title = fileTitle(preamble);
+    this.titled = title !== undefined;
+    this.outline.render(outlineEntries(title, headings), this.titled);
     this.scheduleSpy();
   }
 
@@ -572,7 +574,7 @@ class App implements CellHost {
 
   // jump scrolls to the top for the title entry, else to the heading.
   private jump(index: number): void {
-    const target = this.headings[index - 1];
+    const target = this.headings[this.titled ? index - 1 : index];
     if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
     else window.scrollTo({ top: 0, behavior: "smooth" });
     // The overlay outline on narrow screens would cover the heading.
@@ -585,7 +587,8 @@ class App implements CellHost {
     this.spyFrame = window.requestAnimationFrame(() => {
       this.spyFrame = 0;
       const line = this.header.offsetHeight + SPY_SLACK;
-      const tops = [-Infinity, ...this.headings.map((node) => node.getBoundingClientRect().top)];
+      const heads = this.headings.map((node) => node.getBoundingClientRect().top);
+      const tops = this.titled ? [-Infinity, ...heads] : heads;
       this.outline.setActive(activeIndex(tops, line));
     });
   }

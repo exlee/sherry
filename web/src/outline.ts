@@ -14,22 +14,23 @@ export interface OutlineEntry {
 }
 
 // fileTitle returns the first comment line of the text above the first cell
-// marker, without the shebang and the "#". Without one it returns fallback.
-export function fileTitle(preamble: string, fallback: string): string {
+// marker, without the shebang and the "#". Without one it returns undefined.
+export function fileTitle(preamble: string): string | undefined {
   for (const line of preamble.split("\n")) {
     if (line.startsWith("#!")) continue;
     const match = /^\s*#+\s*(.*?)\s*$/.exec(line);
     if (match?.[1]) return match[1];
   }
-  return fallback;
+  return undefined;
 }
 
-// outlineEntries puts the title first and the headings after it. Heading
-// depth is relative to the smallest level present, so a notebook that starts
-// at "##" is not indented.
-export function outlineEntries(title: string, headings: Heading[]): OutlineEntry[] {
+// outlineEntries puts the title, when present, first and the headings after
+// it. Heading depth is relative to the smallest level present, so a notebook
+// that starts at "##" is not indented.
+export function outlineEntries(title: string | undefined, headings: Heading[]): OutlineEntry[] {
   const top = Math.min(...headings.map((h) => h.level));
-  return [{ depth: 0, text: title }, ...headings.map((h) => ({ depth: h.level - top, text: h.text.trim() }))];
+  const rest = headings.map((h) => ({ depth: h.level - top, text: h.text.trim() }));
+  return title === undefined ? rest : [{ depth: 0, text: title }, ...rest];
 }
 
 // activeIndex returns the index of the last target whose top is at or above
@@ -60,15 +61,15 @@ export class Outline {
     this.root.append(label, this.list);
   }
 
-  render(entries: OutlineEntry[]): void {
-    const key = JSON.stringify(entries);
+  render(entries: OutlineEntry[], titled: boolean): void {
+    const key = JSON.stringify([titled, entries]);
     if (key === this.key) return;
     this.key = key;
     this.active = -1;
     this.links = entries.map((entry, index) => {
       const link = document.createElement("a");
       link.href = "#";
-      link.className = index === 0 ? "outline-entry outline-title" : "outline-entry";
+      link.className = titled && index === 0 ? "outline-entry outline-title" : "outline-entry";
       link.style.setProperty("--depth", String(entry.depth));
       link.title = entry.text;
       link.textContent = entry.text;
