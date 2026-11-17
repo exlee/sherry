@@ -173,7 +173,6 @@ select, input, textarea {
 .chip.out { color: var(--success); }
 .chip.out.exported { font-weight: 700; }
 .chip.out.unset { text-decoration: line-through; color: var(--muted); }
-.chip.out.predicted { color: var(--muted); border-style: dashed; }
 
 .cell-errors { padding: 4px 10px; color: var(--danger); font: 12px var(--mono); }
 

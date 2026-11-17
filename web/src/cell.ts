@@ -251,7 +251,7 @@ export class Cell {
     const a = this.view.analysis;
     const ins = (a.inputs ?? []).filter((name) => known.has(name));
     const calls = (a.calls ?? []).filter((name) => knownFuncs.has(name));
-    const depsKey = JSON.stringify([ins, calls, this.view.outputs, a.assigns, a.functions]);
+    const depsKey = JSON.stringify([ins, calls, this.view.outputs]);
     if (depsKey === this.depsKey) return;
     this.depsKey = depsKey;
     this.inputs.replaceChildren();
@@ -268,10 +268,6 @@ export class Cell {
         const cls = out.unset ? "out unset" : out.exported ? "out exported" : "out";
         this.outputs.append(chip(text, cls, out.decl ?? "unset"));
       }
-    } else if ((a.assigns ?? []).length || (a.functions ?? []).length) {
-      this.outputs.append(chip("may set", "label"));
-      for (const name of a.assigns ?? []) this.outputs.append(chip(`$${name}`, "out predicted"));
-      for (const name of a.functions ?? []) this.outputs.append(chip(`${name}()`, "out predicted"));
     }
   }
 
