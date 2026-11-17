@@ -135,3 +135,33 @@ func TestRenderPrefersStdin(t *testing.T) {
 		}
 	})
 }
+
+// TestTextInputNameOutsideEditor checks that text_input outside the editor
+// prints the same variable name as the editor uses, on every call.
+func TestTextInputNameOutsideEditor(t *testing.T) {
+	t.Setenv(uiproto.EnvSocket, "")
+
+	rapid.Check(t, func(rt *rapid.T) {
+		args := []string{"ui", string(uiproto.KindTextInput), "label=" + rapid.StringMatching(`[a-z ]{0,8}`).Draw(rt, "label")}
+		if rapid.Bool().Draw(rt, "named") {
+			args = append(args, "name="+rapid.StringMatching(`[A-Za-z0-9_]{1,8}`).Draw(rt, "name"))
+		}
+
+		element, err := uiproto.ParseArgs(args[1], args[2:], "")
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		for range 2 {
+			var out bytes.Buffer
+
+			if err := run(args, nil, &out, io.Discard); err != nil {
+				rt.Fatal(err)
+			}
+
+			if got := strings.TrimSuffix(out.String(), "\n"); got != uiproto.VarName(element.InputID()) {
+				rt.Fatalf("printed %q, want %q", got, uiproto.VarName(element.InputID()))
+			}
+		}
+	})
+}

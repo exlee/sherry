@@ -2,6 +2,7 @@ package uiproto_test
 
 import (
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"pgregory.net/rapid"
 
 	"axk.sh/sherry/internal/uiproto"
+	"axk.sh/sherry/internal/words"
 )
 
 // TestTextInputArgs checks that text_input keeps every known attribute,
@@ -117,6 +119,30 @@ func TestSendRoundTrip(t *testing.T) {
 
 		if err != nil || value != reply.Value {
 			rt.Fatalf("value %q err %v, want %q", value, err, reply.Value)
+		}
+	})
+}
+
+// TestInputIDStable checks that the ID of an input is its name, or a hash
+// that depends only on the attributes, and that the variable name is a
+// shell identifier.
+func TestInputIDStable(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(rt *rapid.T) {
+		attrs := rapid.MapOfN(rapid.SampledFrom([]string{uiproto.AttrLabel, uiproto.AttrPlaceholder, uiproto.AttrDefault}), rapid.String(), 0, 3).Draw(rt, "attrs")
+		element := uiproto.Element{Kind: uiproto.KindTextInput, Attrs: attrs}
+		copied := uiproto.Element{Kind: uiproto.KindTextInput, Attrs: maps.Clone(attrs)}
+
+		if element.InputID() != copied.InputID() || !words.IsIdent(uiproto.VarName(element.InputID())) {
+			rt.Fatalf("id %q, copy %q", element.InputID(), copied.InputID())
+		}
+
+		name := rapid.StringMatching(`[A-Za-z0-9_]{1,8}`).Draw(rt, "name")
+		named := uiproto.Element{Kind: uiproto.KindTextInput, Attrs: map[string]string{uiproto.AttrName: name}}
+
+		if named.InputID() != name {
+			rt.Fatalf("named id %q, want %q", named.InputID(), name)
 		}
 	})
 }

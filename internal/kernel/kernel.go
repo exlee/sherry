@@ -188,9 +188,7 @@ type CellInput struct {
 type activeRun struct {
 	cancel context.CancelFunc
 	// token names the run to `sherry ui`.
-	token string
-	// inputs counts the `sherry ui` inputs of the run.
-	inputs    int
+	token     string
 	proc      Process
 	cancelled bool
 	requeue   bool
@@ -282,9 +280,6 @@ type Kernel struct {
 	uiDir      string
 	uiPath     string
 	uiListener net.Listener
-	// uiRefs maps "<cell ID>/<position>" to the ref ID of an input, so a
-	// rerun keeps the ref.
-	uiRefs map[string]string
 	// uiInputs maps ref IDs to the inputs.
 	uiInputs map[string]*uiInput
 }
@@ -316,7 +311,6 @@ func New(cfg Config, src string) *Kernel {
 		wake:     make(chan struct{}, 1),
 		values:   map[string]string{},
 		queue:    map[*cell]bool{},
-		uiRefs:   map[string]string{},
 		uiInputs: map[string]*uiInput{},
 	}
 
@@ -609,6 +603,15 @@ func (k *Kernel) snapshot() Snapshot {
 	}
 
 	return snap
+}
+
+// runValues are the widget values and the `sherry ui` input variables that
+// a run exports.
+func (k *Kernel) runValues() map[string]string {
+	values := k.copyValues()
+	maps.Copy(values, k.uiVars())
+
+	return values
 }
 
 func (k *Kernel) copyValues() map[string]string {
@@ -963,7 +966,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		File:    k.cfg.Path,
 		Bin:     k.cfg.Bin,
 		Env:     k.cfg.Env,
-		Widgets: k.copyValues(),
+		Widgets: k.runValues(),
 		Name:    c.view.Header.Name,
 		Body:    c.view.Body,
 		Cond:    c.view.Header.Cond,
@@ -973,7 +976,6 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		Restore: capture.Delta{Set: map[capture.Key]string{}},
 		Cells:   map[string]string{},
 		Assoc:   k.cfg.Shell.Assoc,
-		Refs:    k.refValues(),
 	}
 
 	spec.Name = c.name()

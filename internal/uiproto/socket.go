@@ -2,11 +2,15 @@ package uiproto
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"slices"
 )
 
 // Environment variables of a cell run in the editor. `sherry ui` sends its
@@ -17,14 +21,38 @@ const (
 	EnvRun    = "SHERRY_RUN"
 )
 
-// Ref returns the text that `sherry ui text_input` prints in the editor:
-// REF[ID]. A later cell sees the value of the input in place of the text.
-func Ref(id string) string {
-	return "REF[" + id + "]"
+// VarPrefix starts the names of the variables that hold `sherry ui` input
+// values.
+const VarPrefix = "REF_"
+
+// VarName returns the variable that the editor exports with the value of
+// input id. `sherry ui text_input` prints the name; cells read the value
+// with ${!NAME}.
+func VarName(id string) string {
+	return VarPrefix + id
 }
 
-// RefIDLen is the length of a ref ID.
-const RefIDLen = 8
+// IDLen is the length of a hashed input ID.
+const IDLen = 8
+
+// InputID returns the stable ID of an input: its name= attribute, or a
+// hash of its attributes. The ID, and so the variable name, is the same in
+// the editor, outside it and on every run, so the variable can also be
+// set by hand.
+func (e Element) InputID() string {
+	if name := e.Attrs[AttrName]; name != "" {
+		return name
+	}
+
+	hash := sha256.New()
+	hash.Write([]byte(e.Kind))
+
+	for _, key := range slices.Sorted(maps.Keys(e.Attrs)) {
+		_, _ = fmt.Fprintf(hash, "\x00%s\x00%s", key, e.Attrs[key]) // A hash never fails to write.
+	}
+
+	return base32.StdEncoding.EncodeToString(hash.Sum(nil))[:IDLen]
+}
 
 // Request is one element that `sherry ui` sends to the socket.
 type Request struct {

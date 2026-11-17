@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"axk.sh/sherry/internal/capture"
@@ -19,9 +18,6 @@ import (
 
 // uiSocketName is the file name of the `sherry ui` socket.
 const uiSocketName = "ui.sock"
-
-// uiIDSeparator joins the cell ID and the position of an input in its run.
-const uiIDSeparator = "/"
 
 // Errors of the `sherry ui` socket.
 var (
@@ -113,7 +109,7 @@ type uiInput struct {
 }
 
 // show records the element of req in the output of its run. For an input
-// it returns the ref text that stands for the value.
+// it returns the variable name that stands for the value.
 func (k *Kernel) show(req uiproto.Request) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -135,14 +131,8 @@ func (k *Kernel) show(req uiproto.Request) (string, error) {
 		return "", nil
 	}
 
-	// The position in the run names the input, so a rerun keeps the ref.
-	key := c.view.ID + uiIDSeparator + strconv.Itoa(c.run.inputs)
-	c.run.inputs++
-
-	id, ok := k.uiRefs[key]
-	if !ok {
-		id = k.newRefID()
-		k.uiRefs[key] = id
+	id := element.InputID()
+	if _, ok := k.uiInputs[id]; !ok {
 		k.uiInputs[id] = &uiInput{}
 	}
 
@@ -157,21 +147,21 @@ func (k *Kernel) show(req uiproto.Request) (string, error) {
 	element.ID, element.Value = id, &value
 	k.record(c, LogEntry{Stream: runner.Stdout, Element: &element})
 
-	return uiproto.Ref(id), nil
+	return uiproto.VarName(id), nil
 }
 
-// refValues maps the ref text of every input to its value.
-func (k *Kernel) refValues() map[string]string {
-	refs := make(map[string]string, len(k.uiInputs))
+// uiVars maps the variable name of every input to its value.
+func (k *Kernel) uiVars() map[string]string {
+	vars := make(map[string]string, len(k.uiInputs))
 	for id, input := range k.uiInputs {
-		refs[uiproto.Ref(id)] = input.value
+		vars[uiproto.VarName(id)] = input.value
 	}
 
-	return refs
+	return vars
 }
 
 // SetUIValue stores the browser value of the input id. The cell of the
-// input does not rerun; the cells that read a variable holding the ref
+// input does not rerun; the cells that read a variable holding its name
 // rerun with the new value.
 func (k *Kernel) SetUIValue(id, value string) error {
 	k.mu.Lock()
@@ -198,14 +188,15 @@ func (k *Kernel) SetUIValue(id, value string) error {
 		}
 	}
 
-	k.propagateRef(uiproto.Ref(id))
+	k.propagateVar(uiproto.VarName(id))
 	k.signal()
 
 	return nil
 }
 
-// propagateRef reruns the readers of the variables that hold ref.
-func (k *Kernel) propagateRef(ref string) {
+// propagateVar reruns the readers of name and of the variables that hold
+// name, such as RESULT in RESULT=$(sherry ui text_input).
+func (k *Kernel) propagateVar(name string) {
 	from := -1
 
 	var (
@@ -219,7 +210,7 @@ func (k *Kernel) propagateRef(ref string) {
 		}
 
 		for key, decl := range c.delta.Set {
-			if key.Kind != capture.Var || !strings.Contains(decl, ref) {
+			if key.Kind != capture.Var || !strings.Contains(decl, name) {
 				continue
 			}
 
@@ -234,15 +225,5 @@ func (k *Kernel) propagateRef(ref string) {
 
 	if len(keys) > 0 {
 		k.propagate(from, keys, setup)
-	}
-}
-
-// newRefID returns an unused random ref ID.
-func (k *Kernel) newRefID() string {
-	for {
-		id := rand.Text()[:uiproto.RefIDLen]
-		if _, used := k.uiInputs[id]; !used {
-			return id
-		}
 	}
 }

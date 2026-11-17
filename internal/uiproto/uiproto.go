@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -52,10 +53,14 @@ func Kinds() []Kind {
 const (
 	AttrPlaceholder = "placeholder"
 	AttrDefault     = "default"
+	// AttrName names the variable of an input: REF_<name>.
+	AttrName = "name"
 )
 
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
 func textInputAttrs() []string {
-	return []string{AttrLabel, AttrPlaceholder, AttrDefault}
+	return []string{AttrLabel, AttrPlaceholder, AttrDefault, AttrName}
 }
 
 // Input reports whether the element holds a value that `sherry ui` prints.
@@ -150,6 +155,10 @@ func parseTextInput(element Element, args []string) (Element, error) {
 		key, value, ok := words.KeyValue(arg)
 		if !ok || !slices.Contains(textInputAttrs(), key) {
 			return element, fmt.Errorf("text_input %q: %w: want %s=VALUE", arg, ErrArgument, strings.Join(textInputAttrs(), "|"))
+		}
+
+		if key == AttrName && !nameRe.MatchString(value) {
+			return element, fmt.Errorf("text_input %q: %w: want letters, digits or _", arg, ErrArgument)
 		}
 
 		element.Attrs[key] = value

@@ -35,14 +35,14 @@ sherry ui html "<h3>HTML output</h3><p>Rendered in a sandboxed frame.</p>"
 
 # %% cell: ask
 cell_ask() {
-# text_input prints a ref, REF[ID]. Later cells see the typed value.
+# text_input prints the name of the variable that holds the typed value.
 RESULT=$(sherry ui text_input label=Result placeholder="Insert result" default=1)
 }
 
 # %% cell: result
 cell_result() {
 # Typing in the input reruns this cell.
-echo "result: $RESULT"
+echo "result: ${!RESULT}"
 }
 
 # %% cell: output-modes

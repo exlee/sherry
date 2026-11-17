@@ -48,8 +48,8 @@ const usage = `usage:
   sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
-  sherry ui text_input [label=L] [placeholder=P] [default=D]
-                                print REF[ID]; later cells see the typed value in its place
+  sherry ui text_input [name=N] [label=L] [placeholder=P] [default=D]
+                                print the variable name REF_<name or hash>; read the value with ${!NAME}
   sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version
@@ -176,9 +176,9 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 		return printValue(stdout, element, value)
 	}
 
-	// Outside the editor an input keeps its default.
+	// Outside the editor the variable has the same name; the user sets it.
 	if element.Input() {
-		return printValue(stdout, element, element.Attrs[uiproto.AttrDefault])
+		return printValue(stdout, element, uiproto.VarName(element.InputID()))
 	}
 
 	encoded, err := uiproto.Encode(element)
@@ -193,7 +193,7 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 	return nil
 }
 
-// printValue prints the value of an input element on its own line.
+// printValue prints the reply for an input element on its own line.
 func printValue(stdout io.Writer, element uiproto.Element, value string) error {
 	if !element.Input() {
 		return nil

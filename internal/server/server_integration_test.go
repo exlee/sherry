@@ -141,15 +141,15 @@ func TestRunOverWebSocket(t *testing.T) {
 }
 
 // askNotebook reads a text_input inside command substitution, so the
-// element cannot travel on stdout. The next cell reads the value.
+// element cannot travel on stdout. The next cell reads the value with ${!RESULT}.
 const askNotebook = `# %% cell: ask
 RESULT=$(sherry ui text_input placeholder="Insert result" default=1)
 # %% cell: show
-echo "got $RESULT"
+echo "got ${!RESULT}"
 `
 
 // TestTextInputValue checks that `sherry ui text_input` in $(...) gives a
-// ref that the next cell sees as the default, and that a browser value
+// variable name that the next cell reads as the default, and that a browser value
 // reruns the reading cell but not the cell of the input.
 func TestTextInputValue(t *testing.T) {
 	t.Parallel()

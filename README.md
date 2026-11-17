@@ -157,13 +157,16 @@ sherry ui link URL [LABEL]
 sherry ui html '<b>hi</b>'        # or HTML on standard input
 ```
 
-`sherry ui text_input` shows a text input and prints a ref, `REF[ID]`. A
-variable that holds the ref gets the typed value, or the default, in every
-later cell. Typing reruns the cells that read such a variable; the cell of
-the input does not rerun. Outside the editor it prints the default.
+`sherry ui text_input` shows a text input and prints the name of a variable
+that the editor exports with the typed value, or the default. Read the value
+with `${!NAME}` in a later cell. Typing reruns the cells that read the name;
+the cell of the input does not rerun. The name is `REF_<name>` with
+`name=`, or `REF_<hash of the arguments>`. It is the same outside the
+editor, so a script run elsewhere can get the value from the environment.
 
 ```sh
-RESULT=$(sherry ui text_input [label=L] [placeholder=P] [default=D])
+RESULT=$(sherry ui text_input [name=N] [label=L] [placeholder=P] [default=D])
+echo "${!RESULT}"                     # in a later cell
 ```
 
 In the editor, `sherry ui` sends elements to the socket in `$SHERRY_SOCKET`

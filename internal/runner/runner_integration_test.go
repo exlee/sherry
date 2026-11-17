@@ -18,7 +18,6 @@ import (
 
 	"axk.sh/sherry/internal/capture"
 	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/uiproto"
 	"axk.sh/sherry/internal/words"
 )
 
@@ -403,50 +402,6 @@ func TestRequireGatesBody(t *testing.T) {
 
 		if !set && len(result.Delta.Keys()) > 0 {
 			rt.Fatalf("waiting run changed %v", result.Delta.Keys())
-		}
-	})
-}
-
-// TestRefsReplaceRestoredText checks that a ref text inside a restored
-// scalar or array element becomes the value, byte for byte, whatever
-// quotes, backslashes, & or newlines the value holds.
-func TestRefsReplaceRestoredText(t *testing.T) {
-	t.Parallel()
-
-	rapid.Check(t, func(rt *rapid.T) {
-		ref := uiproto.Ref(rapid.StringMatching(`[A-Z2-7]{8}`).Draw(rt, "id"))
-		value := rapid.String().Filter(func(s string) bool { return !strings.ContainsRune(s, 0) }).Draw(rt, "value")
-		before := rapid.StringMatching(`[a-z ]{0,4}`).Draw(rt, "before")
-		after := rapid.StringMatching(`[a-z ]{0,4}`).Draw(rt, "after")
-		other := rapid.StringMatching(`[a-z]{0,4}`).Draw(rt, "other")
-
-		quote := func(s string) string {
-			q, err := words.Quote(s)
-			if err != nil {
-				rt.Fatal(err)
-			}
-
-			return q
-		}
-
-		restore := capture.Delta{Set: map[capture.Key]string{
-			{Kind: capture.Var, Name: "v_s"}: "declare -- v_s=" + quote(before+ref+after),
-			{Kind: capture.Var, Name: "v_a"}: "declare -a v_a=([0]=" + quote(other) + " [3]=" + quote(ref) + ")",
-		}}
-
-		_, out := run(t, runner.Spec{
-			Name:    "refs",
-			Bin:     "/bin/echo",
-			Restore: restore,
-			Refs:    map[string]string{ref: value},
-			Body:    `printf '%s\0' "$v_s" "${v_a[0]}" "${v_a[3]}" "${!v_a[*]}"`,
-		})
-
-		got := strings.Split(out.text(runner.Stdout), "\x00")
-		want := []string{before + value + after, other, value, "0 3", ""}
-
-		if !slices.Equal(got, want) {
-			rt.Fatalf("got %q, want %q", got, want)
 		}
 	})
 }
