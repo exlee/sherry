@@ -67,6 +67,13 @@ var errUsage = errors.New("bad usage")
 
 var errStuck = errors.New("cells did not stop")
 
+// AbandonGrace is how long sherry waits for a tab to come back after the
+// last tab closed, so that a page reload does not stop it.
+const AbandonGrace = 3 * time.Second
+
+// abandonedMessage is printed when the last tab closed.
+const abandonedMessage = "sherry: last tab closed; stopping"
+
 // stoppingMessage is printed on the first Ctrl-C.
 const stoppingMessage = "sherry: stopping; press Ctrl-C again to quit at once"
 
@@ -430,6 +437,13 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 	}
 
 	hub := server.NewHub()
+
+	go hub.StopWhenAbandoned(ctx, AbandonGrace, time.After, func() {
+		_, _ = fmt.Fprintln(stderr, abandonedMessage)
+
+		stop()
+	})
+
 	cfg := kernel.Config{Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Emit: hub.Emit}
 	k := kernel.New(cfg, src)
 

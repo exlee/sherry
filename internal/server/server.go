@@ -108,6 +108,7 @@ type Kernel interface {
 type Hub struct {
 	mu      sync.Mutex
 	clients map[*client]bool
+	emptied chan struct{}
 }
 
 type client struct {
@@ -119,7 +120,9 @@ type client struct {
 func (c *client) drop() { c.once.Do(func() { close(c.gone) }) }
 
 // NewHub returns an empty hub.
-func NewHub() *Hub { return &Hub{clients: map[*client]bool{}} }
+func NewHub() *Hub {
+	return &Hub{clients: map[*client]bool{}, emptied: make(chan struct{}, 1)}
+}
 
 // Emit sends an event to every tab. It never blocks.
 func (h *Hub) Emit(event kernel.Event) {
@@ -142,6 +145,40 @@ func (h *Hub) Emit(event kernel.Event) {
 	}
 }
 
+// StopWhenAbandoned calls stop when the last tab leaves and no tab comes
+// back within grace. A hub that never had a tab never stops. after is the
+// clock, normally time.After.
+func (h *Hub) StopWhenAbandoned(
+	ctx context.Context, grace time.Duration, after func(time.Duration) <-chan time.Time, stop func(),
+) {
+	left := false
+
+	for {
+		if !left {
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.emptied:
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-after(grace):
+		}
+
+		var abandoned bool
+
+		abandoned, left = h.settle()
+		if abandoned {
+			stop()
+
+			return
+		}
+	}
+}
+
 func (h *Hub) add(c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -154,6 +191,27 @@ func (h *Hub) remove(c *client) {
 	defer h.mu.Unlock()
 
 	delete(h.clients, c)
+
+	if len(h.clients) == 0 {
+		select {
+		case h.emptied <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// settle reports whether the hub has no tabs and no tab left since the last
+// check. The second result is true when the last tab left again, which restarts the grace.
+func (h *Hub) settle() (bool, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	select {
+	case <-h.emptied:
+		return false, len(h.clients) == 0
+	default:
+		return len(h.clients) == 0, false
+	}
 }
 
 // Server is the HTTP handler of the editor.
