@@ -8,7 +8,7 @@ task :web do
 end
 
 desc "Build the self-contained binary"
-task :build do
+task build: :web do
   sh "go build -o sherry ."
 end
 
