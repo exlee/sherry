@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,8 @@ const (
 	EventClear    EventType = "clear"
 	EventValues   EventType = "values"
 	EventError    EventType = "error"
+	// EventAnswer carries a blocking element with its answer.
+	EventAnswer EventType = "answer"
 )
 
 // newFileMode is the mode of a notebook file that Save creates.
@@ -185,7 +188,11 @@ type CellInput struct {
 }
 
 type activeRun struct {
-	cancel    context.CancelFunc
+	cancel context.CancelFunc
+	// done closes when the run ends.
+	done <-chan struct{}
+	// token names the run to `sherry ui`.
+	token     string
 	proc      Process
 	cancelled bool
 	requeue   bool
@@ -272,6 +279,12 @@ type Kernel struct {
 	values map[string]string
 	queue  map[*cell]bool
 	nextID int
+
+	uiDir      string
+	uiPath     string
+	uiListener net.Listener
+	inputs     map[string]*uiInput
+	nextInput  int
 }
 
 // New opens the notebook source src and starts the run worker.
@@ -301,7 +314,10 @@ func New(cfg Config, src string) *Kernel {
 		wake:   make(chan struct{}, 1),
 		values: map[string]string{},
 		queue:  map[*cell]bool{},
+		inputs: map[string]*uiInput{},
 	}
+
+	k.openUI()
 
 	for _, raw := range notebook.Load(src) {
 		k.cells = append(k.cells, k.newCell(CellInput{Marker: raw.Marker, Body: raw.Body}))
@@ -319,6 +335,7 @@ func New(cfg Config, src string) *Kernel {
 // after a second CloseGrace; it never blocks longer.
 func (k *Kernel) Close() bool {
 	k.cancel()
+	k.closeUI()
 
 	done := make(chan struct{})
 
@@ -861,6 +878,7 @@ func (k *Kernel) runNext() bool {
 	run := &activeRun{cancel: cancel}
 	c.run = run
 	spec := k.spec(c, runner.Size{})
+	k.attachUI(ctx, run, &spec)
 
 	k.clear(c)
 	k.setStatus(c, StatusRunning)
@@ -895,6 +913,7 @@ func (k *Kernel) startPTY(c *cell, size runner.Size) {
 	run := &activeRun{cancel: cancel}
 	c.run = run
 	spec := k.spec(c, size)
+	k.attachUI(ctx, run, &spec)
 
 	k.clear(c)
 	k.setStatus(c, StatusRunning)

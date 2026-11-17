@@ -157,6 +157,16 @@ sherry ui link URL [LABEL]
 sherry ui html '<b>hi</b>'        # or HTML on standard input
 ```
 
+`sherry ui text_input` waits for a line of text in the browser and prints it,
+so it works in command substitution. Outside the editor it prints the default.
+
+```sh
+RESULT=$(sherry ui text_input [label=L] [placeholder=P] [default=D])
+```
+
+In the editor, `sherry ui` sends elements to the socket in `$SHERRY_SOCKET`
+instead of stdout, so elements show up also from inside `$(...)`.
+
 ### Output modes
 
 A stdout line `%% output: MODE` sets how the rest of the stdout renders.

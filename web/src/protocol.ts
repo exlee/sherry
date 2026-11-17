@@ -36,10 +36,12 @@ export interface OutputVar {
 }
 
 export interface UIElement {
-  kind: "form" | "link" | "html";
+  kind: "form" | "link" | "html" | "text_input";
   attrs: Record<string, string>;
   fields?: { name: string; value: string }[];
   body?: string;
+  id?: string;
+  answer?: string;
 }
 
 export interface LogEntry {
@@ -94,7 +96,7 @@ export interface Hello {
 }
 
 export interface KernelEvent {
-  type: "notebook" | "status" | "output" | "clear" | "values" | "error";
+  type: "notebook" | "status" | "output" | "clear" | "values" | "error" | "answer";
   cell?: string;
   stream?: Stream;
   data?: string;
@@ -119,6 +121,7 @@ export type ClientMessage =
   | { type: "runAll" }
   | { type: "stop"; cell: string }
   | { type: "widget"; name: string; value: string }
+  | { type: "answer"; name: string; value: string }
   | { type: "input"; cell: string; data: string }
   | { type: "resize"; cell: string; size: Size };
 

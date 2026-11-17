@@ -355,6 +355,10 @@ class App implements CellHost {
     this.send({ type: "widget", name, value });
   };
 
+  answer = (id: string, value: string): void => {
+    this.send({ type: "answer", name: id, value });
+  };
+
   theme(): Theme | undefined {
     return this.current;
   }

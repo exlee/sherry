@@ -47,6 +47,8 @@ const usage = `usage:
   sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
+  sherry ui text_input [label=L] [placeholder=P] [default=D]
+                                wait for a line of text in the browser and print it
   sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version
@@ -150,6 +152,21 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
 
+	if socket := os.Getenv(uiproto.EnvSocket); socket != "" {
+		value, err := uiproto.Send(context.Background(), socket, os.Getenv(uiproto.EnvRun), element)
+		if err != nil {
+			return fmt.Errorf("ui: %w", err)
+		}
+
+		return printAnswer(stdout, element, value)
+	}
+
+	// Outside the editor nobody can answer: a blocking element prints its
+	// default.
+	if element.Blocking() {
+		return printAnswer(stdout, element, element.Attrs[uiproto.AttrDefault])
+	}
+
 	encoded, err := uiproto.Encode(element)
 	if err != nil {
 		return fmt.Errorf("ui: %w", err)
@@ -157,6 +174,19 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	if _, err := stdout.Write(encoded); err != nil {
 		return fmt.Errorf("write ui element: %w", err)
+	}
+
+	return nil
+}
+
+// printAnswer prints the answer of a blocking element on its own line.
+func printAnswer(stdout io.Writer, element uiproto.Element, value string) error {
+	if !element.Blocking() {
+		return nil
+	}
+
+	if _, err := fmt.Fprintln(stdout, value); err != nil {
+		return fmt.Errorf("write ui answer: %w", err)
 	}
 
 	return nil

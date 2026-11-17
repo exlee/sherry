@@ -38,11 +38,29 @@ const (
 	KindForm Kind = "form"
 	KindLink Kind = "link"
 	KindHTML Kind = "html"
+	// KindTextInput asks for a line of text. `sherry ui text_input` waits
+	// for the answer and prints it.
+	KindTextInput Kind = "text_input"
 )
 
 // Kinds lists every element kind.
 func Kinds() []Kind {
-	return []Kind{KindForm, KindLink, KindHTML}
+	return []Kind{KindForm, KindLink, KindHTML, KindTextInput}
+}
+
+// Text input attributes.
+const (
+	AttrPlaceholder = "placeholder"
+	AttrDefault     = "default"
+)
+
+func textInputAttrs() []string {
+	return []string{AttrLabel, AttrPlaceholder, AttrDefault}
+}
+
+// Blocking reports whether `sherry ui` waits for an answer to the element.
+func (e Element) Blocking() bool {
+	return e.Kind == KindTextInput
 }
 
 // Form attributes. Other key=value arguments of a form become fields.
@@ -85,6 +103,10 @@ type Element struct {
 	Attrs  map[string]string `json:"attrs"`
 	Fields []Field           `json:"fields,omitempty"`
 	Body   string            `json:"body,omitempty"`
+	// ID names a blocking element; the browser sends it with the answer.
+	ID string `json:"id,omitempty"`
+	// Answer is set once the browser answered a blocking element.
+	Answer *string `json:"answer,omitempty"`
 }
 
 // Errors of the `sherry ui` argument parser.
@@ -116,9 +138,24 @@ func ParseArgs(kind string, args []string, body string) (Element, error) {
 		}
 
 		return element, nil
+	case KindTextInput:
+		return parseTextInput(element, args)
 	}
 
 	return element, fmt.Errorf("%q: %w", kind, ErrUnknownKind)
+}
+
+func parseTextInput(element Element, args []string) (Element, error) {
+	for _, arg := range args {
+		key, value, ok := words.KeyValue(arg)
+		if !ok || !slices.Contains(textInputAttrs(), key) {
+			return element, fmt.Errorf("text_input %q: %w: want %s=VALUE", arg, ErrArgument, strings.Join(textInputAttrs(), "|"))
+		}
+
+		element.Attrs[key] = value
+	}
+
+	return element, nil
 }
 
 func parseForm(element Element, args []string) (Element, error) {

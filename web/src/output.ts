@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { COLORS, Parser, type Style } from "./ansi.ts";
 import { Block } from "./blocks.ts";
 import { copyButton, linesText } from "./copy.ts";
-import { renderElement } from "./elements.ts";
+import { markAnswered, renderElement, type Answer } from "./elements.ts";
 import { isMode, ModeSplitter, step, TEXT_STATE, type Mode } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
 
@@ -105,12 +105,19 @@ export class TextOutput {
     }
   }
 
-  element(element: UIElement): void {
+  element(element: UIElement, answer?: Answer): void {
     this.line = null;
     const box = document.createElement("div");
     box.className = "ui-element";
-    box.append(renderElement(element));
+    box.append(renderElement(element, answer));
     this.root.append(box);
+  }
+
+  // answered locks the input of an element that another tab answered.
+  answered(element: UIElement): void {
+    for (const form of this.root.querySelectorAll<HTMLElement>("[data-input]")) {
+      if (form.dataset.input === element.id) markAnswered(form, element.answer);
+    }
   }
 
   note(text: string, cls: string): void {

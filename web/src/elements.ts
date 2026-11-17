@@ -9,7 +9,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return node;
 }
 
-export function renderElement(element: UIElement): HTMLElement {
+// Answer sends the answer of a blocking element to the kernel.
+export type Answer = (id: string, value: string) => void;
+
+export function renderElement(element: UIElement, answer?: Answer): HTMLElement {
   switch (element.kind) {
     case "form":
       return renderForm(element);
@@ -20,6 +23,8 @@ export function renderElement(element: UIElement): HTMLElement {
       link.rel = "noopener noreferrer";
       return link;
     }
+    case "text_input":
+      return renderTextInput(element, answer);
     case "html": {
       const frame = el("iframe", "ui-html");
       // No allow-same-origin: the HTML cannot reach the editor or its socket.
@@ -92,4 +97,45 @@ async function sendFetch(form: HTMLFormElement, result: HTMLElement): Promise<vo
   } catch (error) {
     result.textContent = `request failed: ${String(error)}\nThe target must allow CORS for mode=fetch; mode=tab has no such limit.`;
   }
+}
+
+// renderTextInput shows an input that answers once. An element without an
+// ID or answer callback has nobody waiting for it and stays read-only.
+function renderTextInput(element: UIElement, answer?: Answer): HTMLElement {
+  const attrs = element.attrs;
+  const form = el("form", "ui-text-input");
+  if (element.id) form.dataset.input = element.id;
+  const label = el("label", "ui-field");
+  if (attrs.label) label.append(el("span", "", attrs.label));
+  const input = el("input");
+  input.placeholder = attrs.placeholder ?? "";
+  input.value = attrs.default ?? "";
+  label.append(input);
+  const submit = el("button", "btn primary", "OK");
+  submit.type = "submit";
+  form.append(label, submit);
+
+  const id = element.id;
+  if (!id || !answer) {
+    markAnswered(form, element.answer);
+    return form;
+  }
+  if (element.answer !== undefined) {
+    markAnswered(form, element.answer);
+    return form;
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    answer(id, input.value);
+    markAnswered(form, input.value);
+  });
+  return form;
+}
+
+// markAnswered locks a text input; value replaces the shown text when set.
+export function markAnswered(form: HTMLElement, value?: string): void {
+  const input = form.querySelector("input");
+  if (input && value !== undefined) input.value = value;
+  for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) control.disabled = true;
+  form.classList.add("answered");
 }

@@ -79,6 +79,7 @@ export interface CellHost {
   resize(cell: Cell, size: Size): void;
   save(): void;
   setValue: SetValue;
+  answer(id: string, value: string): void;
   theme(): Theme | undefined;
 }
 
@@ -304,6 +305,13 @@ export class Cell {
         this.renderStatus();
         if (event.status === "running") this.terminal?.focus();
         break;
+      case "answer":
+        if (event.element) {
+          const answered = event.element;
+          this.view.log = this.view.log.map((entry) => (entry.element?.id === answered.id ? { ...entry, element: answered } : entry));
+          this.text.answered(answered);
+        }
+        break;
       case "error":
         this.text.note(event.error ?? "error", "note-error");
         break;
@@ -366,7 +374,7 @@ export class Cell {
       return;
     }
     if (data) this.text.write(stream === "stderr" ? "stderr" : "stdout", decodeBase64(data));
-    if (element) this.text.element(element);
+    if (element) this.text.element(element, this.host.answer);
   }
 
   private ensureTerminal(): TerminalOutput {

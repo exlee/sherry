@@ -30,6 +30,12 @@ sherry ui link https://example.test "docs"
 func start(t *testing.T) (*httptest.Server, *server.Server) {
 	t.Helper()
 
+	return startSource(t, notebook)
+}
+
+func startSource(t *testing.T, notebook string) (*httptest.Server, *server.Server) {
+	t.Helper()
+
 	path := filepath.Join(t.TempDir(), "nb.sh")
 	if err := os.WriteFile(path, []byte(notebook), 0o600); err != nil {
 		t.Fatal(err)
@@ -134,6 +140,70 @@ func TestRunOverWebSocket(t *testing.T) {
 	}
 }
 
+// askNotebook reads a text_input inside command substitution, so the
+// element cannot travel on stdout.
+const askNotebook = `# %% cell: ask
+RESULT=$(sherry ui text_input placeholder="Insert result" default=1)
+echo "got $RESULT"
+`
+
+// TestTextInputAnswer checks that `sherry ui text_input` in $(...) shows its
+// element through the socket, waits for the browser answer and prints it.
+func TestTextInputAnswer(t *testing.T) {
+	t.Parallel()
+
+	ts, srv := startSource(t, askNotebook)
+	conn := dial(t, ts, srv)
+
+	var hello server.Hello
+
+	read(t, conn, &hello)
+
+	id := hello.Notebook.Cells[0].ID
+	answer := "two words"
+
+	send(t, conn, server.ClientMessage{Type: server.MsgRun, Cell: id})
+
+	for {
+		var event kernel.Event
+
+		read(t, conn, &event)
+
+		if event.Type == kernel.EventError {
+			t.Fatalf("cell error: %s", event.Error)
+		}
+
+		if event.Type == kernel.EventOutput && event.Element != nil && event.Element.Blocking() {
+			send(t, conn, server.ClientMessage{Type: server.MsgAnswer, Name: event.Element.ID, Value: answer})
+
+			break
+		}
+	}
+
+	if text, _ := collectRunning(t, conn, id); !strings.Contains(text, "got "+answer) {
+		t.Fatalf("output %q", text)
+	}
+}
+
+func dial(t *testing.T, ts *httptest.Server, srv *server.Server) *websocket.Conn {
+	t.Helper()
+
+	header := http.Header{"Cookie": {server.CookieName + "=" + srv.Token()}}
+
+	conn, resp, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = conn.CloseNow() })
+
+	if resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+
+	return conn
+}
+
 func goBuild(t *testing.T, name string, args ...string) ([]byte, error) {
 	t.Helper()
 
@@ -192,10 +262,22 @@ func send(t *testing.T, conn *websocket.Conn, msg server.ClientMessage) {
 func collect(t *testing.T, conn *websocket.Conn, id string) (string, *uiproto.Element) {
 	t.Helper()
 
+	return collectFrom(t, conn, id, false)
+}
+
+// collectRunning is collect for a cell that already runs.
+func collectRunning(t *testing.T, conn *websocket.Conn, id string) (string, *uiproto.Element) {
+	t.Helper()
+
+	return collectFrom(t, conn, id, true)
+}
+
+func collectFrom(t *testing.T, conn *websocket.Conn, id string, running bool) (string, *uiproto.Element) {
+	t.Helper()
+
 	var (
 		text    strings.Builder
 		element *uiproto.Element
-		running bool
 	)
 
 	for {
