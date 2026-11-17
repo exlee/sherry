@@ -5,7 +5,7 @@ import type { Widget } from "./protocol.ts";
 export type SetValue = (name: string, value: string) => void;
 
 // Delay before a typed value is sent. Sliders send at most once per frame.
-const TYPING_DELAY = 250;
+export const TYPING_DELAY = 250;
 
 // Class of a widget that has no value yet. The cells that read it wait.
 const UNSET = "widget-unset";

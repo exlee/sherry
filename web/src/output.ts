@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { COLORS, Parser, type Style } from "./ansi.ts";
 import { Block } from "./blocks.ts";
 import { copyButton, linesText } from "./copy.ts";
-import { markAnswered, renderElement, type Answer } from "./elements.ts";
+import { renderElement, type SetUIValue } from "./elements.ts";
 import { isMode, ModeSplitter, step, TEXT_STATE, type Mode } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
 
@@ -38,6 +38,7 @@ export class TextOutput {
   private modes = new ModeSplitter();
   private block: Block | null = null;
   private state = TEXT_STATE;
+  private focused: { id: string; value: string; start: number | null; end: number | null } | null = null;
 
   // copy copies the plain text lines, stdout and stderr, without the blocks.
   private readonly copy = copyButton(() =>
@@ -49,6 +50,7 @@ export class TextOutput {
   }
 
   clear(): void {
+    this.keepFocus();
     this.root.replaceChildren();
     this.parsers.clear();
     this.decoders.clear();
@@ -105,19 +107,32 @@ export class TextOutput {
     }
   }
 
-  element(element: UIElement, answer?: Answer): void {
+  element(element: UIElement, setValue?: SetUIValue): void {
     this.line = null;
     const box = document.createElement("div");
     box.className = "ui-element";
-    box.append(renderElement(element, answer));
+    box.append(renderElement(element, setValue));
     this.root.append(box);
+    this.restoreFocus(box);
   }
 
-  // answered locks the input of an element that another tab answered.
-  answered(element: UIElement): void {
-    for (const form of this.root.querySelectorAll<HTMLElement>("[data-input]")) {
-      if (form.dataset.input === element.id) markAnswered(form, element.answer);
-    }
+  // keepFocus remembers the focused `sherry ui` input before a rerun clears
+  // the output, so typing goes on in the input of the rerun.
+  private keepFocus(): void {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement) || !active.dataset.input || !this.root.contains(active)) return;
+    this.focused = { id: active.dataset.input, value: active.value, start: active.selectionStart, end: active.selectionEnd };
+  }
+
+  private restoreFocus(box: HTMLElement): void {
+    const focused = this.focused;
+    const input = box.querySelector<HTMLInputElement>("input[data-input]");
+    if (!focused || !input || input.dataset.input !== focused.id) return;
+    this.focused = null;
+    // The typed text wins: keys pressed after the send are not in the run.
+    input.value = focused.value;
+    input.focus();
+    input.setSelectionRange(focused.start, focused.end);
   }
 
   note(text: string, cls: string): void {

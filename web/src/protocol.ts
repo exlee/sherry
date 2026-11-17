@@ -41,7 +41,7 @@ export interface UIElement {
   fields?: { name: string; value: string }[];
   body?: string;
   id?: string;
-  answer?: string;
+  value?: string;
 }
 
 export interface LogEntry {
@@ -96,7 +96,7 @@ export interface Hello {
 }
 
 export interface KernelEvent {
-  type: "notebook" | "status" | "output" | "clear" | "values" | "error" | "answer";
+  type: "notebook" | "status" | "output" | "clear" | "values" | "error";
   cell?: string;
   stream?: Stream;
   data?: string;
@@ -121,7 +121,7 @@ export type ClientMessage =
   | { type: "runAll" }
   | { type: "stop"; cell: string }
   | { type: "widget"; name: string; value: string }
-  | { type: "answer"; name: string; value: string }
+  | { type: "uiValue"; name: string; value: string }
   | { type: "input"; cell: string; data: string }
   | { type: "resize"; cell: string; size: Size };
 

@@ -1,7 +1,6 @@
 package kernel
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -11,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
+	"axk.sh/sherry/internal/notebook"
 	"axk.sh/sherry/internal/runner"
 	"axk.sh/sherry/internal/uiproto"
 )
@@ -19,18 +20,14 @@ import (
 // uiSocketName is the file name of the `sherry ui` socket.
 const uiSocketName = "ui.sock"
 
+// uiIDSeparator joins the cell ID and the position of an input in its run.
+const uiIDSeparator = "/"
+
 // Errors of the `sherry ui` socket.
 var (
 	ErrNoRun   = errors.New("no such run")
 	ErrNoInput = errors.New("no such input")
-	ErrNoReply = errors.New("the run ended before an answer")
 )
-
-// uiInput is a blocking element that waits for the browser.
-type uiInput struct {
-	cell  *cell
-	reply chan string
-}
 
 // openUI starts the socket that `sherry ui` in the cells sends elements to.
 // Without the socket, `sherry ui` falls back to stdout.
@@ -67,7 +64,7 @@ func (k *Kernel) openUI() {
 	})
 }
 
-// closeUI stops the socket. Waiting connections end with their runs.
+// closeUI stops the socket.
 func (k *Kernel) closeUI() {
 	if k.uiListener == nil {
 		return
@@ -78,9 +75,7 @@ func (k *Kernel) closeUI() {
 }
 
 // attachUI gives run a token and passes the socket to its environment.
-func (k *Kernel) attachUI(ctx context.Context, run *activeRun, spec *runner.Spec) {
-	run.done = ctx.Done()
-
+func (k *Kernel) attachUI(run *activeRun, spec *runner.Spec) {
 	if k.uiPath == "" {
 		return
 	}
@@ -92,48 +87,25 @@ func (k *Kernel) attachUI(ctx context.Context, run *activeRun, spec *runner.Spec
 func (k *Kernel) serveUI(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 
-	reply := func(r uiproto.Reply) {
-		if err := uiproto.WriteReply(conn, r); err != nil {
-			slog.Debug("ui reply", "error", err)
-		}
-	}
+	var reply uiproto.Reply
 
 	req, err := uiproto.ReadRequest(conn)
+	if err == nil {
+		reply.Value, err = k.show(req)
+	}
+
 	if err != nil {
-		reply(uiproto.Reply{Error: err.Error()})
-
-		return
+		reply.Error = err.Error()
 	}
 
-	id, answer, done, err := k.show(req)
-	if err != nil {
-		reply(uiproto.Reply{Error: err.Error()})
-
-		return
-	}
-
-	if answer == nil {
-		reply(uiproto.Reply{})
-
-		return
-	}
-
-	select {
-	case value := <-answer:
-		reply(uiproto.Reply{Value: value})
-	case <-done:
-		k.mu.Lock()
-		delete(k.inputs, id)
-		k.mu.Unlock()
-
-		reply(uiproto.Reply{Error: ErrNoReply.Error()})
+	if err := uiproto.WriteReply(conn, reply); err != nil {
+		slog.Debug("ui reply", "error", err)
 	}
 }
 
-// show records the element of req in the output of its run. For a blocking
-// element it returns the ID and the channel of the answer; done closes when
-// the run ends.
-func (k *Kernel) show(req uiproto.Request) (string, <-chan string, <-chan struct{}, error) {
+// show records the element of req in the output of its run and returns the
+// current value of an input element.
+func (k *Kernel) show(req uiproto.Request) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
@@ -141,50 +113,60 @@ func (k *Kernel) show(req uiproto.Request) (string, <-chan string, <-chan struct
 		return c.run != nil && c.run.token != "" && c.run.token == req.Run
 	})
 	if i < 0 {
-		return "", nil, nil, ErrNoRun
+		return "", ErrNoRun
 	}
 
 	c := k.cells[i]
 	element := req.Element
-	element.ID, element.Answer = "", nil
+	element.ID, element.Value = "", nil
 
-	var answer chan string
+	if element.Input() {
+		// The position in the run names the input, so a rerun finds the
+		// value that the browser set.
+		element.ID = c.view.ID + uiIDSeparator + strconv.Itoa(c.run.inputs)
+		c.run.inputs++
 
-	if element.Blocking() {
-		k.nextInput++
-		element.ID = "i" + strconv.Itoa(k.nextInput)
-		answer = make(chan string, 1)
-		k.inputs[element.ID] = &uiInput{cell: c, reply: answer}
+		value, ok := k.uiValues[element.ID]
+		if !ok {
+			value = element.Attrs[uiproto.AttrDefault]
+		}
+
+		element.Value = &value
 	}
 
 	k.record(c, LogEntry{Stream: runner.Stdout, Element: &element})
 
-	return element.ID, answer, c.run.done, nil
+	if element.Value == nil {
+		return "", nil
+	}
+
+	return *element.Value, nil
 }
 
-// Answer passes the browser answer to the blocking element id.
-func (k *Kernel) Answer(id, value string) error {
+// SetUIValue stores the browser value of the input id and reruns its cell.
+func (k *Kernel) SetUIValue(id, value string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	input, ok := k.inputs[id]
+	cellID, _, ok := strings.Cut(id, uiIDSeparator)
 	if !ok {
 		return fmt.Errorf("%q: %w", id, ErrNoInput)
 	}
 
-	delete(k.inputs, id)
+	c, _, err := k.find(cellID)
+	if err != nil {
+		return err
+	}
 
-	input.reply <- value
+	if old, ok := k.uiValues[id]; ok && old == value {
+		return nil
+	}
 
-	// Snapshots share the elements, so the answered element is a copy.
-	log := input.cell.view.Log
-	for i, entry := range log {
-		if entry.Element != nil && entry.Element.ID == id {
-			answered := *entry.Element
-			answered.Answer = &value
-			log[i].Element = &answered
-			k.cfg.Emit(Event{Type: EventAnswer, Cell: input.cell.view.ID, Element: &answered})
-		}
+	k.uiValues[id] = value
+
+	if c.kind() == notebook.KindCell {
+		k.schedule(c)
+		k.signal()
 	}
 
 	return nil

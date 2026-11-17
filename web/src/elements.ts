@@ -1,6 +1,7 @@
 // Rendering of the UI elements that `sherry ui` emits.
 
 import type { UIElement } from "./protocol.ts";
+import { TYPING_DELAY } from "./widgets.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -9,10 +10,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return node;
 }
 
-// Answer sends the answer of a blocking element to the kernel.
-export type Answer = (id: string, value: string) => void;
+// SetUIValue sends the new value of a `sherry ui` input to the kernel.
+export type SetUIValue = (id: string, value: string) => void;
 
-export function renderElement(element: UIElement, answer?: Answer): HTMLElement {
+export function renderElement(element: UIElement, setValue?: SetUIValue): HTMLElement {
   switch (element.kind) {
     case "form":
       return renderForm(element);
@@ -24,7 +25,7 @@ export function renderElement(element: UIElement, answer?: Answer): HTMLElement 
       return link;
     }
     case "text_input":
-      return renderTextInput(element, answer);
+      return renderTextInput(element, setValue);
     case "html": {
       const frame = el("iframe", "ui-html");
       // No allow-same-origin: the HTML cannot reach the editor or its socket.
@@ -99,43 +100,28 @@ async function sendFetch(form: HTMLFormElement, result: HTMLElement): Promise<vo
   }
 }
 
-// renderTextInput shows an input that answers once. An element without an
-// ID or answer callback has nobody waiting for it and stays read-only.
-function renderTextInput(element: UIElement, answer?: Answer): HTMLElement {
+// renderTextInput shows a text input. Typing sends the value after a pause;
+// the kernel then reruns the cell. Without an ID nobody reads the value, so
+// the input is read-only.
+function renderTextInput(element: UIElement, setValue?: SetUIValue): HTMLElement {
   const attrs = element.attrs;
-  const form = el("form", "ui-text-input");
-  if (element.id) form.dataset.input = element.id;
-  const label = el("label", "ui-field");
+  const label = el("label", "ui-field ui-text-input");
   if (attrs.label) label.append(el("span", "", attrs.label));
   const input = el("input");
   input.placeholder = attrs.placeholder ?? "";
-  input.value = attrs.default ?? "";
+  input.value = element.value ?? attrs.default ?? "";
   label.append(input);
-  const submit = el("button", "btn primary", "OK");
-  submit.type = "submit";
-  form.append(label, submit);
 
   const id = element.id;
-  if (!id || !answer) {
-    markAnswered(form, element.answer);
-    return form;
+  if (!id || !setValue) {
+    input.disabled = true;
+    return label;
   }
-  if (element.answer !== undefined) {
-    markAnswered(form, element.answer);
-    return form;
-  }
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    answer(id, input.value);
-    markAnswered(form, input.value);
+  input.dataset.input = id;
+  let timer = 0;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => setValue(id, input.value), TYPING_DELAY);
   });
-  return form;
-}
-
-// markAnswered locks a text input; value replaces the shown text when set.
-export function markAnswered(form: HTMLElement, value?: string): void {
-  const input = form.querySelector("input");
-  if (input && value !== undefined) input.value = value;
-  for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) control.disabled = true;
-  form.classList.add("answered");
+  return label;
 }

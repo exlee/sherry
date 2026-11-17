@@ -23,7 +23,7 @@ type Request struct {
 	Element Element `json:"element"`
 }
 
-// Reply answers a Request. Value is the answer of a blocking element.
+// Reply answers a Request. Value is the current value of an input.
 type Reply struct {
 	Value string `json:"value,omitempty"`
 	Error string `json:"error,omitempty"`
@@ -33,7 +33,7 @@ type Reply struct {
 var ErrRejected = errors.New("editor rejected the element")
 
 // Send shows element in the run of the editor at socket and returns the
-// answer. It returns at once for an element that is not blocking.
+// current value of an input element.
 func Send(ctx context.Context, socket, run string, element Element) (string, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {

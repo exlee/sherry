@@ -56,8 +56,6 @@ const (
 	EventClear    EventType = "clear"
 	EventValues   EventType = "values"
 	EventError    EventType = "error"
-	// EventAnswer carries a blocking element with its answer.
-	EventAnswer EventType = "answer"
 )
 
 // newFileMode is the mode of a notebook file that Save creates.
@@ -189,10 +187,10 @@ type CellInput struct {
 
 type activeRun struct {
 	cancel context.CancelFunc
-	// done closes when the run ends.
-	done <-chan struct{}
 	// token names the run to `sherry ui`.
-	token     string
+	token string
+	// inputs counts the `sherry ui` inputs of the run.
+	inputs    int
 	proc      Process
 	cancelled bool
 	requeue   bool
@@ -284,8 +282,8 @@ type Kernel struct {
 	uiDir      string
 	uiPath     string
 	uiListener net.Listener
-	inputs     map[string]*uiInput
-	nextInput  int
+	// uiValues holds the browser values of `sherry ui` inputs.
+	uiValues map[string]string
 }
 
 // New opens the notebook source src and starts the run worker.
@@ -309,13 +307,13 @@ func New(cfg Config, src string) *Kernel {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	k := &Kernel{
-		cfg:    cfg,
-		ctx:    ctx,
-		cancel: cancel,
-		wake:   make(chan struct{}, 1),
-		values: map[string]string{},
-		queue:  map[*cell]bool{},
-		inputs: map[string]*uiInput{},
+		cfg:      cfg,
+		ctx:      ctx,
+		cancel:   cancel,
+		wake:     make(chan struct{}, 1),
+		values:   map[string]string{},
+		queue:    map[*cell]bool{},
+		uiValues: map[string]string{},
 	}
 
 	k.openUI()
@@ -879,7 +877,7 @@ func (k *Kernel) runNext() bool {
 	run := &activeRun{cancel: cancel}
 	c.run = run
 	spec := k.spec(c, runner.Size{})
-	k.attachUI(ctx, run, &spec)
+	k.attachUI(run, &spec)
 
 	k.clear(c)
 	k.setStatus(c, StatusRunning)
@@ -914,7 +912,7 @@ func (k *Kernel) startPTY(c *cell, size runner.Size) {
 	run := &activeRun{cancel: cancel}
 	c.run = run
 	spec := k.spec(c, size)
-	k.attachUI(ctx, run, &spec)
+	k.attachUI(run, &spec)
 
 	k.clear(c)
 	k.setStatus(c, StatusRunning)

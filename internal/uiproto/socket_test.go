@@ -15,7 +15,7 @@ import (
 )
 
 // TestTextInputArgs checks that text_input keeps every known attribute,
-// rejects other keys and always blocks.
+// rejects other keys and is an input.
 func TestTextInputArgs(t *testing.T) {
 	t.Parallel()
 
@@ -38,8 +38,8 @@ func TestTextInputArgs(t *testing.T) {
 			rt.Fatalf("attrs %v, want %v", element.Attrs, attrs)
 		}
 
-		if !element.Blocking() {
-			rt.Fatal("text_input does not block")
+		if !element.Input() {
+			rt.Fatal("text_input is not an input")
 		}
 
 		key := rapid.StringMatching(`[a-z]{1,8}`).Filter(func(k string) bool { return !slices.Contains(known, k) }).Draw(rt, "unknown")

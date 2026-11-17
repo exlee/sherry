@@ -48,7 +48,7 @@ const usage = `usage:
   sherry ui link URL [LABEL]
   sherry ui html [HTML]         HTML from the arguments or standard input
   sherry ui text_input [label=L] [placeholder=P] [default=D]
-                                wait for a line of text in the browser and print it
+                                print the value of a text input; typing reruns the cell
   sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
   sherry themes                 list the color themes
   sherry version
@@ -165,13 +165,12 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 			return fmt.Errorf("ui: %w", err)
 		}
 
-		return printAnswer(stdout, element, value)
+		return printValue(stdout, element, value)
 	}
 
-	// Outside the editor nobody can answer: a blocking element prints its
-	// default.
-	if element.Blocking() {
-		return printAnswer(stdout, element, element.Attrs[uiproto.AttrDefault])
+	// Outside the editor an input keeps its default.
+	if element.Input() {
+		return printValue(stdout, element, element.Attrs[uiproto.AttrDefault])
 	}
 
 	encoded, err := uiproto.Encode(element)
@@ -186,14 +185,14 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 	return nil
 }
 
-// printAnswer prints the answer of a blocking element on its own line.
-func printAnswer(stdout io.Writer, element uiproto.Element, value string) error {
-	if !element.Blocking() {
+// printValue prints the value of an input element on its own line.
+func printValue(stdout io.Writer, element uiproto.Element, value string) error {
+	if !element.Input() {
 		return nil
 	}
 
 	if _, err := fmt.Fprintln(stdout, value); err != nil {
-		return fmt.Errorf("write ui answer: %w", err)
+		return fmt.Errorf("write ui value: %w", err)
 	}
 
 	return nil

@@ -32,7 +32,7 @@ func (k *fakeKernel) Stop(string) error                { return nil }
 func (k *fakeKernel) SetWidget(string, string) error   { return nil }
 func (k *fakeKernel) Input(string, []byte) error       { return nil }
 func (k *fakeKernel) Resize(string, runner.Size) error { return nil }
-func (k *fakeKernel) Answer(string, string) error      { return nil }
+func (k *fakeKernel) SetUIValue(string, string) error  { return nil }
 
 // TestPlayRejectsSaves checks that play mode never writes the notebook and
 // still dispatches every other action; edit mode saves.
@@ -41,7 +41,7 @@ func TestPlayRejectsSaves(t *testing.T) {
 
 	types := []string{
 		server.MsgSave, server.MsgRun, server.MsgRunAll, server.MsgStop,
-		server.MsgWidget, server.MsgInput, server.MsgResize, server.MsgAnswer,
+		server.MsgWidget, server.MsgInput, server.MsgResize, server.MsgUIValue,
 	}
 
 	rapid.Check(t, func(rt *rapid.T) {

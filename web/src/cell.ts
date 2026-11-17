@@ -12,6 +12,7 @@ import { decodeBase64, type CellView, type KernelEvent, type Size, type Theme } 
 import { TerminalOutput, TextOutput } from "./output.ts";
 import { WidgetPanel, type SetValue } from "./widgets.ts";
 import { isAnonymous } from "./anonymous.ts";
+import type { SetUIValue } from "./elements.ts";
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--keyword)" },
@@ -79,7 +80,7 @@ export interface CellHost {
   resize(cell: Cell, size: Size): void;
   save(): void;
   setValue: SetValue;
-  answer(id: string, value: string): void;
+  setUIValue: SetUIValue;
   theme(): Theme | undefined;
 }
 
@@ -301,13 +302,6 @@ export class Cell {
         this.renderStatus();
         if (event.status === "running") this.terminal?.focus();
         break;
-      case "answer":
-        if (event.element) {
-          const answered = event.element;
-          this.view.log = this.view.log.map((entry) => (entry.element?.id === answered.id ? { ...entry, element: answered } : entry));
-          this.text.answered(answered);
-        }
-        break;
       case "error":
         this.text.note(event.error ?? "error", "note-error");
         break;
@@ -370,7 +364,7 @@ export class Cell {
       return;
     }
     if (data) this.text.write(stream === "stderr" ? "stderr" : "stdout", decodeBase64(data));
-    if (element) this.text.element(element, this.host.answer);
+    if (element) this.text.element(element, this.host.setUIValue);
   }
 
   private ensureTerminal(): TerminalOutput {

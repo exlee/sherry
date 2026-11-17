@@ -35,7 +35,7 @@ sherry ui html "<h3>HTML output</h3><p>Rendered in a sandboxed frame.</p>"
 
 # %% cell: ask
 cell_ask() {
-# text_input waits for the answer and prints it, also inside $(...).
+# text_input prints its value, also inside $(...). Typing reruns the cell.
 RESULT=$(sherry ui text_input label=Result placeholder="Insert result" default=1)
 echo "result: $RESULT"
 }

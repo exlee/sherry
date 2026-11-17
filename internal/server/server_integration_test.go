@@ -141,15 +141,17 @@ func TestRunOverWebSocket(t *testing.T) {
 }
 
 // askNotebook reads a text_input inside command substitution, so the
-// element cannot travel on stdout.
+// element cannot travel on stdout. The next cell reads the value.
 const askNotebook = `# %% cell: ask
 RESULT=$(sherry ui text_input placeholder="Insert result" default=1)
+# %% cell: show
 echo "got $RESULT"
 `
 
-// TestTextInputAnswer checks that `sherry ui text_input` in $(...) shows its
-// element through the socket, waits for the browser answer and prints it.
-func TestTextInputAnswer(t *testing.T) {
+// TestTextInputValue checks that `sherry ui text_input` in $(...) prints
+// its default, and that a value from the browser reruns the cell and the
+// cell that reads the variable.
+func TestTextInputValue(t *testing.T) {
 	t.Parallel()
 
 	ts, srv := startSource(t, askNotebook)
@@ -159,30 +161,52 @@ func TestTextInputAnswer(t *testing.T) {
 
 	read(t, conn, &hello)
 
-	id := hello.Notebook.Cells[0].ID
-	answer := "two words"
+	show := hello.Notebook.Cells[1].ID
+	value := "two words"
 
-	send(t, conn, server.ClientMessage{Type: server.MsgRun, Cell: id})
+	send(t, conn, server.ClientMessage{Type: server.MsgRunAll})
 
-	for {
+	var input *uiproto.Element
+
+	text := map[string]string{}
+
+	for input == nil || !strings.Contains(text[show], "got 1") {
 		var event kernel.Event
 
 		read(t, conn, &event)
-
-		if event.Type == kernel.EventError {
-			t.Fatalf("cell error: %s", event.Error)
-		}
-
-		if event.Type == kernel.EventOutput && event.Element != nil && event.Element.Blocking() {
-			send(t, conn, server.ClientMessage{Type: server.MsgAnswer, Name: event.Element.ID, Value: answer})
-
-			break
-		}
+		input = trackOutput(t, event, text, input)
 	}
 
-	if text, _ := collectRunning(t, conn, id); !strings.Contains(text, "got "+answer) {
-		t.Fatalf("output %q", text)
+	send(t, conn, server.ClientMessage{Type: server.MsgUIValue, Name: input.ID, Value: value})
+
+	for !strings.Contains(text[show], "got "+value) {
+		var event kernel.Event
+
+		read(t, conn, &event)
+		trackOutput(t, event, text, input)
 	}
+}
+
+// trackOutput applies event to the text per cell and returns the input
+// element of the event, or input when the event has none.
+func trackOutput(t *testing.T, event kernel.Event, text map[string]string, input *uiproto.Element) *uiproto.Element {
+	t.Helper()
+
+	switch event.Type {
+	case kernel.EventError:
+		t.Fatalf("cell error: %s", event.Error)
+	case kernel.EventClear:
+		text[event.Cell] = ""
+	case kernel.EventOutput:
+		text[event.Cell] += string(event.Data)
+
+		if event.Element != nil && event.Element.Input() {
+			return event.Element
+		}
+	default:
+	}
+
+	return input
 }
 
 func dial(t *testing.T, ts *httptest.Server, srv *server.Server) *websocket.Conn {
@@ -262,22 +286,10 @@ func send(t *testing.T, conn *websocket.Conn, msg server.ClientMessage) {
 func collect(t *testing.T, conn *websocket.Conn, id string) (string, *uiproto.Element) {
 	t.Helper()
 
-	return collectFrom(t, conn, id, false)
-}
-
-// collectRunning is collect for a cell that already runs.
-func collectRunning(t *testing.T, conn *websocket.Conn, id string) (string, *uiproto.Element) {
-	t.Helper()
-
-	return collectFrom(t, conn, id, true)
-}
-
-func collectFrom(t *testing.T, conn *websocket.Conn, id string, running bool) (string, *uiproto.Element) {
-	t.Helper()
-
 	var (
 		text    strings.Builder
 		element *uiproto.Element
+		running bool
 	)
 
 	for {

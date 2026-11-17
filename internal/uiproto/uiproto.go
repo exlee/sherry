@@ -38,8 +38,8 @@ const (
 	KindForm Kind = "form"
 	KindLink Kind = "link"
 	KindHTML Kind = "html"
-	// KindTextInput asks for a line of text. `sherry ui text_input` waits
-	// for the answer and prints it.
+	// KindTextInput is a line of text. `sherry ui text_input` prints the
+	// current value; a change in the browser reruns the cell.
 	KindTextInput Kind = "text_input"
 )
 
@@ -58,8 +58,8 @@ func textInputAttrs() []string {
 	return []string{AttrLabel, AttrPlaceholder, AttrDefault}
 }
 
-// Blocking reports whether `sherry ui` waits for an answer to the element.
-func (e Element) Blocking() bool {
+// Input reports whether the element holds a value that `sherry ui` prints.
+func (e Element) Input() bool {
 	return e.Kind == KindTextInput
 }
 
@@ -103,10 +103,10 @@ type Element struct {
 	Attrs  map[string]string `json:"attrs"`
 	Fields []Field           `json:"fields,omitempty"`
 	Body   string            `json:"body,omitempty"`
-	// ID names a blocking element; the browser sends it with the answer.
+	// ID names an input; the browser sends it with a new value.
 	ID string `json:"id,omitempty"`
-	// Answer is set once the browser answered a blocking element.
-	Answer *string `json:"answer,omitempty"`
+	// Value is the current value of an input.
+	Value *string `json:"value,omitempty"`
 }
 
 // Errors of the `sherry ui` argument parser.
