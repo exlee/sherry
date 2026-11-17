@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"axk.sh/sherry/internal/capture"
 	"axk.sh/sherry/internal/notebook"
@@ -66,7 +67,13 @@ type Process interface {
 	Write(data []byte) error
 	Resize(size runner.Size) error
 	Wait() runner.Result
+	// Kill ends the run and everything it started, without a grace period.
+	Kill()
 }
+
+// DefaultCloseGrace is how long Close waits for cancelled runs before it
+// kills them, and again before it gives up.
+const DefaultCloseGrace = runner.StopGrace + time.Second
 
 // StartFunc starts a cell run.
 type StartFunc func(ctx context.Context, spec runner.Spec, out runner.Output) (Process, error)
@@ -99,6 +106,8 @@ type Config struct {
 	// Emit receives every event. It must not block.
 	Emit     func(Event)
 	LogLimit int
+	// CloseGrace bounds Close; DefaultCloseGrace when zero.
+	CloseGrace time.Duration
 }
 
 // Event is one message from the kernel to the browser.
@@ -242,6 +251,10 @@ func New(cfg Config, src string) *Kernel {
 		cfg.LogLimit = DefaultLogLimit
 	}
 
+	if cfg.CloseGrace <= 0 {
+		cfg.CloseGrace = DefaultCloseGrace
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 
 	k := &Kernel{
@@ -264,10 +277,44 @@ func New(cfg Config, src string) *Kernel {
 	return k
 }
 
-// Close stops all runs and the worker.
-func (k *Kernel) Close() {
+// Close stops all runs and the worker. Runs that ignore cancellation are
+// killed after CloseGrace. Close returns false when runs are still not done
+// after a second CloseGrace; it never blocks longer.
+func (k *Kernel) Close() bool {
 	k.cancel()
-	k.wg.Wait()
+
+	done := make(chan struct{})
+
+	go func() {
+		k.wg.Wait()
+		close(done)
+	}()
+
+	if waitFor(done, k.cfg.CloseGrace) {
+		return true
+	}
+
+	k.mu.Lock()
+	for _, c := range k.cells {
+		if c.run != nil && c.run.proc != nil {
+			c.run.proc.Kill()
+		}
+	}
+	k.mu.Unlock()
+
+	return waitFor(done, k.cfg.CloseGrace)
+}
+
+func waitFor(done <-chan struct{}, limit time.Duration) bool {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 // Snapshot returns the full view of the notebook.

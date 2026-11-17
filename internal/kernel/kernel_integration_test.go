@@ -82,7 +82,8 @@ func openSource(t *testing.T, src string) (*kernel.Kernel, recorder) {
 
 	rec := recorder{events: make(chan kernel.Event, 1024)}
 	k := kernel.New(kernel.Config{Path: path, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, src)
-	t.Cleanup(k.Close)
+
+	t.Cleanup(func() { k.Close() })
 
 	return k, rec
 }
@@ -244,7 +245,8 @@ func TestCellMapReader(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nb.sh")
 	rec := recorder{events: make(chan kernel.Event, 1024)}
 	k := kernel.New(kernel.Config{Path: path, Shell: shell, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, cellMapNotebook)
-	t.Cleanup(k.Close)
+
+	t.Cleanup(func() { k.Close() })
 
 	cell := ids(k.Snapshot())
 

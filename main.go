@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -61,6 +62,14 @@ const ReadHeaderTimeout = 10 * time.Second
 const ShutdownGrace = 3 * time.Second
 
 var errUsage = errors.New("bad usage")
+
+var errStuck = errors.New("cells did not stop")
+
+// stoppingMessage is printed on the first Ctrl-C.
+const stoppingMessage = "sherry: stopping; press Ctrl-C again to quit at once"
+
+// goroutineDumpDetail selects the panic-style dump of every goroutine.
+const goroutineDumpDetail = 2
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
@@ -363,8 +372,27 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 		return fmt.Errorf("edit: %w", err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	defer signal.Stop(signals)
+
+	// The first signal starts the shutdown. Then the default handling is
+	// back, so a second Ctrl-C ends sherry at once.
+	go func() {
+		select {
+		case <-signals:
+			signal.Stop(signals)
+
+			_, _ = fmt.Fprintln(stderr, stoppingMessage)
+
+			stop()
+		case <-ctx.Done():
+		}
+	}()
 
 	shell, err := runner.DetectBash(ctx, opts.bash)
 	if err != nil {
@@ -375,14 +403,36 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 	cfg := kernel.Config{Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Emit: hub.Emit}
 	k := kernel.New(cfg, src)
 
-	defer k.Close()
-
 	srv, err := server.New(server.Config{Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme, Play: opts.play})
 	if err != nil {
+		k.Close()
+
 		return fmt.Errorf("edit: %w", err)
 	}
 
-	return serve(ctx, srv, k, opts, stdout)
+	serveErr := serve(ctx, srv, k, opts, stdout)
+
+	if !k.Close() {
+		return errors.Join(serveErr, stuck(stderr))
+	}
+
+	return serveErr
+}
+
+// stuck reports runs that did not end after Close killed them. It writes a
+// goroutine dump, so that the hang can be found.
+func stuck(stderr io.Writer) error {
+	file, err := os.CreateTemp("", "sherry-stuck-*.txt")
+	if err != nil {
+		return fmt.Errorf("%w: %w", errStuck, err)
+	}
+
+	_ = pprof.Lookup("goroutine").WriteTo(file, goroutineDumpDetail)
+	_ = file.Close()
+
+	_, _ = fmt.Fprintln(stderr, "sherry: goroutine dump in", file.Name())
+
+	return errStuck
 }
 
 func serve(ctx context.Context, srv *server.Server, k *kernel.Kernel, opts editFlags, stdout io.Writer) error {

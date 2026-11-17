@@ -374,6 +374,15 @@ func (p *Proc) Wait() Result {
 	return result
 }
 
+// Kill ends the cell and its process group at once.
+func (p *Proc) Kill() {
+	_ = signalGroup(p.cmd, syscall.SIGKILL)
+
+	if p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
+}
+
 func (p *Proc) startPipes(out Output) error {
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Stdin = nil

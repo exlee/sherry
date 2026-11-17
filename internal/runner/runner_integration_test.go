@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
@@ -265,4 +266,54 @@ func TestCellMap(t *testing.T) {
 			rt.Fatalf("CELL is an output: %v", result.Delta.Keys())
 		}
 	})
+}
+
+// TestPTYJobDoesNotBlockWait checks that a background job in its own process
+// group, which keeps the terminal open, does not keep Wait from returning
+// after the cell exits.
+func TestPTYJobDoesNotBlockWait(t *testing.T) {
+	t.Parallel()
+
+	output := newSink()
+
+	proc, err := runner.Start(t.Context(), runner.Spec{Dir: os.TempDir(), Name: "job", PTY: true, Body: "set -m; sleep 60 & echo started"}, output.out)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	done := make(chan runner.Result, 1)
+
+	go func() { done <- proc.Wait() }()
+
+	select {
+	case <-done:
+	case <-time.After(4 * runner.StopGrace):
+		t.Fatalf("Wait blocked on a job that holds the terminal; output %q", output.text(runner.Terminal))
+	}
+}
+
+// TestCancelPTYJob checks that cancelling a PTY cell returns even when the
+// cell's foreground job ignores SIGTERM and SIGHUP.
+func TestCancelPTYJob(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	output := newSink()
+
+	proc, err := runner.Start(ctx, runner.Spec{Dir: os.TempDir(), Name: "job", PTY: true, Body: "set -m; trap '' TERM HUP; (trap '' TERM HUP; sleep 60) & echo started; wait"}, output.out)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	cancel()
+
+	done := make(chan runner.Result, 1)
+
+	go func() { done <- proc.Wait() }()
+
+	select {
+	case <-done:
+	case <-time.After(4 * runner.StopGrace):
+		t.Fatalf("cancelled PTY cell did not return; output %q", output.text(runner.Terminal))
+	}
 }

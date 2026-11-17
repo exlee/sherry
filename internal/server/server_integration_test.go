@@ -42,7 +42,8 @@ func start(t *testing.T) (*httptest.Server, *server.Server) {
 
 	hub := server.NewHub()
 	k := kernel.New(kernel.Config{Path: path, Bin: bin, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: hub.Emit}, notebook)
-	t.Cleanup(k.Close)
+
+	t.Cleanup(func() { k.Close() })
 
 	themes, _ := theme.Load("")
 
