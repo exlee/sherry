@@ -321,9 +321,9 @@ try {
   await waitFor(cdp, sessionId, `document.getElementById("help").open && document.querySelectorAll("#help kbd").length > 0`, "Mod-Shift-h opened the shortcut help");
   await screenshot("shortcuts");
 
-  // Play mode hides the code and keeps widgets and outputs visible.
+  // Play mode hides the code and the cell heads, and keeps widgets and outputs visible.
   const shown = (selector) => `[...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => el.offsetParent !== null)`;
-  const playView = `!${shown(".cm-editor")} && ${shown(".widgets input")} && ${shown(".text-output")}`;
+  const playView = `!${shown(".cm-editor")} && !${shown(".cell-head")} && ${shown(".widgets input")} && ${shown(".text-output")}`;
   await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
   await waitFor(cdp, sessionId, playView, "edit page toggled to play: code hidden, widgets and outputs shown");
   await screenshot("play");

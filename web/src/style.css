@@ -259,15 +259,18 @@ select, input, textarea {
 .ui-link { color: var(--accent); }
 .ui-html { width: 100%; height: 240px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; resize: vertical; }
 
-/* Play mode hides the code and the editing tools. Widgets, UI elements and
-   outputs stay. */
+/* Play mode shows only widgets, UI elements and outputs: no code, no cell
+   head, no cell frame. */
 [data-mode="play"] .cell .cm-editor,
-[data-mode="play"] .cell-tools,
+[data-mode="play"] .cell-head,
 [data-mode="play"] .deps,
 [data-mode="play"] .cell-errors,
 [data-mode="play"] footer.add { display: none !important; }
 /* !important: the CodeMirror base theme sets display: flex !important. */
-[data-mode="play"] .marker { pointer-events: none; }
+[data-mode="play"] .cell { background: none; border: none; border-radius: 0; }
+[data-mode="play"] .cell:not(:has(.widgets:not(:empty), .output-host:not(:empty))) { margin: 0; }
+[data-mode="play"] .widgets { border: none; border-radius: var(--radius); }
+[data-mode="play"] .output { border-top: none; }
 [data-locked] #mode { display: none; }
 
 footer.add { text-align: center; padding: 8px 0 40px; }
