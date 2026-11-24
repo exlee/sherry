@@ -3,6 +3,8 @@
 // heading; the entry of the heading at the top of the view is active. The
 // pure helpers carry the logic; Outline only renders.
 
+import { isStyleLine } from "./docstyle.ts";
+
 export interface Heading {
   level: number; // 1..6
   text: string;
@@ -17,7 +19,7 @@ export interface OutlineEntry {
 // marker, without the shebang and the "#". Without one it returns undefined.
 export function fileTitle(preamble: string): string | undefined {
   for (const line of preamble.split("\n")) {
-    if (line.startsWith("#!")) continue;
+    if (line.startsWith("#!") || isStyleLine(line)) continue;
     const match = /^\s*#+\s*(.*?)\s*$/.exec(line);
     if (match?.[1]) return match[1];
   }

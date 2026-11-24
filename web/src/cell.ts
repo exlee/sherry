@@ -28,7 +28,7 @@ const highlight = HighlightStyle.define([
 // EditorView.theme so that they take precedence over the CodeMirror base
 // theme, which otherwise wins on focus (white gutter, bigger font).
 const editorTheme = EditorView.theme({
-  "&": { borderTop: "1px solid var(--border)", fontSize: "13px" },
+  "&": { borderTop: "1px solid var(--border)", fontSize: "var(--code-size)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--mono)" },
   ".cm-gutters": { background: "var(--surface)", color: "var(--muted)", borderRight: "1px solid var(--border)" },
@@ -324,6 +324,11 @@ export class Cell {
 
   setTheme(theme: Theme): void {
     this.terminal?.setTheme(theme);
+  }
+
+  // setFont applies the font variables of the page to the terminal.
+  setFont(): void {
+    this.terminal?.setFont();
   }
 
   // setPlay makes the marker read-only; CSS hides the code in play mode.

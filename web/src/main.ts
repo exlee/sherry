@@ -8,6 +8,7 @@ import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 import { shortName } from "./names.ts";
 import { playRuns } from "./status.ts";
 import { allTags, formatHash, parseHash, shown } from "./tags.ts";
+import { CODE_SIZE_DELTA, fontSize, fontStack, parseStyle, withStyle, type DocStyle } from "./docstyle.ts";
 import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
@@ -46,6 +47,21 @@ function storageSet(key: string, value: string): void {
   }
 }
 
+// applyFonts sets the font variables from the document style; base holds
+// the stylesheet values, which stay the fallback.
+function applyFonts(style: DocStyle, base: { sans: string; mono: string }): void {
+  const root = document.documentElement.style;
+  const set = (name: string, value: string | undefined): void => {
+    if (value === undefined) root.removeProperty(name);
+    else root.setProperty(name, value);
+  };
+  set("--sans", style.font ? fontStack(style.font, base.sans) : undefined);
+  set("--mono", style.mono ? fontStack(style.mono, base.mono) : undefined);
+  const size = fontSize(style.size);
+  set("--font-size", size === undefined ? undefined : `${size}px`);
+  set("--code-size", size === undefined ? undefined : `${size - CODE_SIZE_DELTA}px`);
+}
+
 function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   for (const [key, value] of Object.entries(theme.ui)) root.style.setProperty(`--${key}`, value);
@@ -60,6 +76,14 @@ class App implements CellHost {
   private invalid: Record<string, string> = {};
   private themes: Theme[] = [];
   private current: Theme | undefined;
+  // Theme of `--theme`, used when neither the document nor the browser picks one.
+  private defaultTheme = "";
+  // Style line of the document as last applied.
+  private style = "";
+  private readonly baseFonts = {
+    sans: getComputedStyle(document.documentElement).getPropertyValue("--sans").trim(),
+    mono: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
+  };
   private saveTimer = 0;
   private reconnectDelay = RECONNECT_MIN;
   private readonly list = document.getElementById("cells") as HTMLElement;
@@ -98,7 +122,7 @@ class App implements CellHost {
     });
     document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll" }));
     document.getElementById("add")?.addEventListener("click", () => this.addAfter(this.cells[this.cells.length - 1]));
-    this.themeSelect.addEventListener("change", () => this.pickTheme(this.themeSelect.value, true));
+    this.themeSelect.addEventListener("change", () => this.chooseTheme(this.themeSelect.value));
     // Capture phase: shortcuts win over the editor and the terminal.
     window.addEventListener("keydown", (event) => this.key(event), true);
     document.getElementById("shortcuts")?.addEventListener("click", () => this.toggleHelp());
@@ -133,6 +157,7 @@ class App implements CellHost {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     this.send({ type: "save", cells: this.cells.map((cell) => cell.source()) });
+    this.applyStyle();
   }
 
   run(cell: Cell): void {
@@ -168,7 +193,7 @@ class App implements CellHost {
   }
 
   // insert adds a cell at index and starts editing it.
-  private insert(index: number, marker = `# %% cell ${shortName(new Set(this.cells.map((c) => c.view.header.name)))}:\n`, body = ""): Cell {
+  private insert(index: number, marker = `# %% cell ${shortName(new Set(this.cells.map((c) => c.view.header.name)))}:\n`, body = "", focus = true): Cell {
     const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const view: CellView = {
       id,
@@ -185,7 +210,7 @@ class App implements CellHost {
     const cell = new Cell(view, this, this.values);
     this.cells.splice(index, 0, cell);
     this.renderOrder();
-    cell.focus();
+    if (focus) cell.focus();
     this.save();
     return cell;
   }
@@ -436,7 +461,7 @@ class App implements CellHost {
     this.themeSelect.replaceChildren(
       ...hello.themes.map((theme) => Object.assign(document.createElement("option"), { value: theme.name, textContent: theme.name })),
     );
-    this.pickTheme(storageGet(THEME_KEY) ?? hello.theme, false);
+    this.defaultTheme = hello.theme;
 
     const name = hello.notebook.file.split("/").pop() ?? hello.notebook.file;
     this.file.textContent = name;
@@ -449,6 +474,8 @@ class App implements CellHost {
     this.invalid = hello.notebook.invalid ?? {};
     this.cells = hello.notebook.cells.map((view) => new Cell(view, this, this.values));
     this.renderOrder();
+    this.style = "";
+    this.applyStyle();
     this.locked = hello.play;
     if (this.locked) document.documentElement.dataset.locked = "";
     this.setPlay(this.locked || this.play);
@@ -591,6 +618,37 @@ class App implements CellHost {
       const tops = this.titled ? [-Infinity, ...heads] : heads;
       this.outline.setActive(activeIndex(tops, line));
     });
+  }
+
+  // preamble returns the cell that holds the text above the first marker.
+  private preamble(): Cell | undefined {
+    const top = this.cells[0];
+    return top?.source().marker === "" ? top : undefined;
+  }
+
+  // applyStyle applies the style line of the document when it changed. A
+  // theme in the document wins over the browser choice and `--theme`.
+  private applyStyle(): void {
+    const style = parseStyle(this.preamble()?.source().body ?? "");
+    const key = JSON.stringify(style);
+    if (key === this.style) return;
+    this.style = key;
+    applyFonts(style, this.baseFonts);
+    for (const cell of this.cells) cell.setFont();
+    this.pickTheme(style.theme ?? storageGet(THEME_KEY) ?? this.defaultTheme, false);
+  }
+
+  // chooseTheme handles the theme selector. While the document can be
+  // saved, the theme goes into its style line; else the browser keeps it.
+  private chooseTheme(name: string): void {
+    if (this.locked) {
+      this.pickTheme(name, true);
+      return;
+    }
+    const cell = this.preamble() ?? this.insert(0, "", "", false);
+    const body = cell.source().body;
+    cell.setBody(withStyle(body, { ...parseStyle(body), theme: name }));
+    this.save();
   }
 
   private pickTheme(name: string, remember: boolean): void {

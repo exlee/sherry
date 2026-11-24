@@ -16,6 +16,9 @@
   --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius: 6px;
+  /* The style line of the document may change the fonts and sizes; see docstyle.ts. */
+  --font-size: 14px;
+  --code-size: 13px;
 }
 
 * { box-sizing: border-box; }
@@ -24,7 +27,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.45 var(--sans);
+  font: var(--font-size)/1.45 var(--sans);
 }
 
 header.top {

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
+import { formatStyle } from "./docstyle.ts";
 import { activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 
 const word = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9 ]{0,20}[A-Za-z0-9]$|^[A-Za-z0-9]$/);
@@ -10,6 +11,15 @@ test("title is the first comment line after the shebang", () => {
   fc.assert(
     fc.property(word, fc.array(word), (title, rest) => {
       const preamble = ["#!/usr/bin/env bash", `# ${title}`, ...rest.map((line) => `# ${line}`)].join("\n");
+      assert.equal(fileTitle(preamble), title);
+    }),
+  );
+});
+
+test("the style line is not the title", () => {
+  fc.assert(
+    fc.property(word, (title) => {
+      const preamble = ["#!/usr/bin/env bash", formatStyle({ theme: title }), `# ${title}`].join("\n");
       assert.equal(fileTitle(preamble), title);
     }),
   );

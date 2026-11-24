@@ -176,8 +176,7 @@ export class TerminalOutput {
     this.root.append(host, this.elements);
 
     this.term = new Terminal({
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace",
-      fontSize: 13,
+      ...terminalFont(),
       cursorBlink: true,
       convertEol: false,
       scrollback: 5000,
@@ -229,6 +228,11 @@ export class TerminalOutput {
     this.term.options.theme = theme.terminal;
   }
 
+  setFont(): void {
+    Object.assign(this.term.options, terminalFont());
+    this.resize();
+  }
+
   dispose(): void {
     this.observer.disconnect();
     this.term.dispose();
@@ -237,4 +241,16 @@ export class TerminalOutput {
   private resize(): void {
     if (this.root.isConnected && this.root.offsetParent !== null) this.fit.fit();
   }
+}
+
+// Code size before the stylesheet loads.
+const DEFAULT_CODE_SIZE = 13;
+
+// terminalFont reads the code font and size from the page variables.
+function terminalFont(): { fontFamily: string; fontSize: number } {
+  const css = getComputedStyle(document.documentElement);
+  return {
+    fontFamily: css.getPropertyValue("--mono").trim() || "monospace",
+    fontSize: Number.parseFloat(css.getPropertyValue("--code-size")) || DEFAULT_CODE_SIZE,
+  };
 }

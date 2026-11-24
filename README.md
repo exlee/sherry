@@ -275,6 +275,20 @@ page has a theme selector. Add or override a theme with a JSON file in
 `~/Library/Application Support/sherry/themes/`). See
 `internal/theme/themes/dark.json` for the keys.
 
+A style line above the first cell marker sets the look of one document:
+
+```bash
+#!/usr/bin/env bash
+# sherry: theme=light font="Iosevka Aile" mono="Iosevka, monospace" size=15
+```
+
+`theme` names a theme, `font` sets the text font, `mono` the code font and
+`size` the text size in pixels (code is one pixel smaller). Every key is
+optional. A font value is a comma-separated list. The theme of the style
+line wins over the browser choice and `--theme`. In `sherry edit`, the
+theme selector writes the theme into the style line and saves the file. In
+`sherry play`, the browser keeps the choice.
+
 ## Keyboard shortcuts
 
 The shortcuts are copied from marimo (Mod is Cmd on macOS, Ctrl elsewhere): Mod-Enter runs a cell, Shift-Enter runs it and goes to the next cell, and Mod-Shift-o or Mod-Shift-p adds a cell above or below. Esc in the editor starts command mode, where a, b, c, x and v add, copy, cut and paste cells. Mod-Shift-h or the `?` button lists every shortcut. The table is in `web/src/shortcuts.ts`.
