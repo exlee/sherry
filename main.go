@@ -37,7 +37,7 @@ import (
 )
 
 // emptyNotebook is the content of a notebook that `sherry edit` creates.
-const emptyNotebook = "#!/usr/bin/env bash\n\n# %% cell: main\n"
+const emptyNotebook = "#!/usr/bin/env bash\n\n### main:\n"
 
 const usage = `usage:
   sherry edit [flags] FILE.sh   open FILE.sh in the browser editor; a missing FILE is created empty

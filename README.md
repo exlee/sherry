@@ -21,89 +21,91 @@ such as `A=123`. A cell that failed stays visible.
 start (`-run=false` turns that off). A cell that waits for an input stops
 only itself and the cells that depend on it; the other cells run.
 
-The file stays a plain bash script that `bash file.sh` runs. Comment lines
-mark cells and widgets. On save, sherry wraps every cell except setup cells
-in a function and closes it with a `# %% cellend` marker. Near the end it
-writes a `# %% main:` block, which sets the widget defaults that the
-environment does not set and lists the cells in order with `run NAME`. The
-sherry code stays out of the way: a short `# %% sherry run %%` block at the
-start defines `run`, which only queues the cell, and the
-`# %% sherry runners %%` block at the end holds the helpers and runs the
-queue. A cell with a condition runs only when the condition succeeds. The
-cells share one shell, so variables flow from cell to cell, and `$_` and
-`${CELL[name]}` hold the stdout of earlier cells.
+The file stays a plain bash script that `bash file.sh` runs from top to
+bottom. A `### NAME:` line opens a cell and a `##/` line closes it. On save,
+sherry sorts the cells: setup cells first, then every cell after the cells
+that set its inputs or whose `${CELL[name]}` it reads. Without a
+dependency the editor order stays. The editor shows the saved order on the
+next load.
+
+Around each body, sherry writes plain bash:
+
+- the widget defaults that the environment does not set;
+- an `if` that skips the cell when an input is unset (with a message on
+  stderr), when no selected tag in `SHERRY_TAGS` matches, or when the
+  condition fails;
+- a capture of the stdout into `CELL[name]` when a later cell reads
+  `${CELL[name]}`, with a `### sherry:` block at the top that declares
+  `CELL`.
 
 ```bash
 #!/usr/bin/env bash
-# %% sherry run %%
-# run queues a cell; the sherry runners at the end run the queue.
-__sherry_order=()
-run() { __sherry_order+=("$@"); }
 
-# %% setup:
+### sherry:
+# CELL[name] holds the stdout of a cell that a later cell reads. CELL needs bash 4.
+declare -A CELL
+
+### setup:
 set -o pipefail
+##/ inputs= outputs=
 
-# %% cell fetch:
-cell_fetch() {
-# @slider COUNT min=1 max=50 default=10
-# @text QUERY default="golang"
-RESULTS=$(curl -s "https://api.example.test?q=$QUERY&n=$COUNT")
-}
-# %% cellend fetch: inputs=COUNT,QUERY outputs=RESULTS
-
-# %% cell show: if=[[ -n $RESULTS ]]
-cell_show() {
-echo "$RESULTS" | jq .
-sherry ui form target=https://duckduckgo.com/ q="$QUERY"
-}
-# %% cellend show: inputs=QUERY,RESULTS outputs=
-
-# %% main:
+### fetch: tags=api
 [ -n "${COUNT+set}" ] || COUNT=10
 export COUNT
 [ -n "${QUERY+set}" ] || QUERY=golang
 export QUERY
-run fetch
-run show
+if [[ -z ${SHERRY_TAGS-} || ,$SHERRY_TAGS, == *,api,* ]]; then
+__sherry_stdout=$(mktemp)
+{
+# @slider COUNT min=1 max=50 default=10
+# @text QUERY default="golang"
+RESULTS=$(curl -s "https://api.example.test?q=$QUERY&n=$COUNT")
+echo 42
+} > >(tee "$__sherry_stdout"); wait "$!" 2>/dev/null
+CELL[fetch]=$(<"$__sherry_stdout")
+rm -f "$__sherry_stdout"
+fi
+##/ inputs=COUNT,QUERY outputs=RESULTS
 
-# %% sherry runners %%
-...                         # helpers, then the queue runs
+### show: if=[[ -n $RESULTS ]]
+if [[ -z ${RESULTS+set} ]]; then
+  echo 'sherry: cell show waits for RESULTS' >&2
+elif [[ -n $RESULTS ]]; then
+echo "$RESULTS" | jq .
+echo "count: ${CELL[fetch]}"
+fi
+##/ inputs=RESULTS outputs=
 ```
 
-The editor shows the cell bodies without the function lines, and sherry
-rewrites the main block and both sherry blocks on every save. Files without the functions still
-load, and so do markers in the old form (`# %% cell: NAME if COND`); the
-next save converts them. The function name is `cell_` and
-the cell name, with other characters than letters, digits and `_` replaced
-by `_`.
+The editor shows the bodies without the code around them. Load removes that
+code only when a save writes the same text again, so hand-written code stays.
+A `###` line is a marker only when its first or second word ends with `:`,
+so `### Section ###` comments stay comments. A plain cell is `### NAME:`,
+the other kinds keep the kind word (`### pty shell:`, `### setup:`), and so
+does a cell named after a kind or `sherry` (`### cell setup:`). Files in
+the old form (`# %% cell NAME:`, functions, `run` lines and the runners
+block) still load, and the next save converts them.
 
-Inside sherry, a cell also runs as a function call, so `declare` and
-`local` make function-local variables in both places. A plain script run
-has no `sherry` command; it exists only inside sherry.
+The `##/` line lists the inputs and the outputs of the cell. Inputs are the
+variables that the cell reads before it assigns them, without a fallback
+(see Reactivity). Outputs come from the last run in sherry when the cell
+ran, and else from the analysis: the variables that the cell assigns and
+the functions that it defines.
 
-The `cellend` marker lists the inputs and the outputs of the cell. Inputs
-are the variables that the cell reads before it assigns them, without a
-fallback (see Reactivity). Outputs come from the last run in sherry when the
-cell ran, and else from the analysis: the variables that the cell assigns
-and the functions that it defines.
-
-The runners take the queued cells in order. A cell runs once its inputs are set. When an input is unset, the cell
-waits in a queue. After every cell that runs, the queued cells whose inputs
-are now set run, until none can. Before the body, the runners set the
-widget defaults that read variables, check the condition, set `$_`, and
-after it store the stdout in `CELL[NAME]`. At the end, the runners print
-each cell that still waits, with the unset inputs, and the script exits
-with status 1. A cell without a name runs as `run INDEX`.
+A plain script run has no `sherry` command and no `$_`; both exist only
+inside sherry. Inside sherry a cell runs as a function call, so `local` and
+`return` work there, but not in a plain run.
 
 ## Cells
 
 | Marker | Runs |
 | --- | --- |
-| `# %% cell NAME:` | in a fresh bash, output shown as text |
-| `# %% setup:` | before every cell |
-| `# %% pty NAME:` | in a terminal (xterm.js), interactive |
+| `### NAME:` | in a fresh bash, output shown as text |
+| `### setup:` | before every cell |
+| `### pty NAME:` | in a terminal (xterm.js), interactive |
 
-`type=` overrides the prefix: `# %% cell shell: type=pty`.
+`type=` overrides the kind: `### shell: type=pty`. New cells get a name such
+as `quiet_heron`.
 
 Every run is a fresh bash process in the notebook directory. Before the
 body runs, sherry exports the widget values, sources the setup cells and
@@ -116,17 +118,17 @@ cells and hidden cells have no entry. A change in the stdout of a cell
 reruns the later cells that read `CELL`. `CELL` is an associative array,
 so it needs bash 4 or later (`--bash`).
 
-`$_` and `CELL` also work in a plain `bash file.sh` run, through the runners. A
-PTY cell runs without capture, so its stdout stays a terminal and it leaves
-no entry. With bash 3, only `$_` works.
+`CELL` also works in a plain `bash file.sh` run, through the capture that
+save writes. A PTY cell runs without capture, so its stdout stays a terminal
+and it leaves no entry.
 
 ## Tags and conditions
 
 ```bash
-# %% cell who:
+### who:
 # @option ROLE options=devops,vendor-admin
 
-# %% cell deploy: tags=devops,sre if=[[ $ROLE == devops ]]
+### deploy: tags=devops,sre if=[[ $ROLE == devops ]]
 ```
 
 `tags=` is a comma-separated list. The page header has a button per tag.
@@ -138,8 +140,8 @@ example `#tags=devops`, so a link can carry it. In a plain script run,
 tagged `devops` or `sre`.
 
 `if=` holds a bash condition that runs to the end of the marker line, so it
-needs no quotes. The runners check the same condition when the file runs as a
-script. A quoted `if=` stays part of a value. Setup cells take no
+needs no quotes. The saved script checks the same condition in the `if`
+around the body. A quoted `if=` stays part of a value. Setup cells take no
 condition.
 
 The condition runs before the body, in a subshell, after the widgets, setup

@@ -119,8 +119,8 @@ func TestSavedScriptExpandsDefaults(t *testing.T) {
 }
 
 // TestSavedScriptCellOutputs checks that the saved script gives a cell the
-// stdout of earlier cells in ${CELL[name]} and of the previous cell in $_,
-// as sherry does, and that variables still flow between cells.
+// stdout of an earlier cell in ${CELL[name]}, as sherry does, and that
+// variables still flow out of the captured cell.
 func TestSavedScriptCellOutputs(t *testing.T) {
 	t.Parallel()
 
@@ -149,7 +149,7 @@ func TestSavedScriptCellOutputs(t *testing.T) {
 		cells := []notebook.Cell{
 			{Marker: setupMarker, Body: "set -u\n"},
 			{Marker: marker, Body: "SEEN=yes\nprintf '%s\\n' " + quoted + "\n"},
-			{Marker: "# %% cell: last\n", Body: "printf '%s\\0' \"$_\" \"${CELL[" + key + "]}\" \"$SEEN\" >&2\n"},
+			{Marker: "# %% cell: last\n", Body: "printf '%s\\0' \"${CELL[" + key + "]}\" \"$SEEN\" >&2\n"},
 		}
 
 		src, err := notebook.Save(cells)
@@ -173,17 +173,17 @@ func TestSavedScriptCellOutputs(t *testing.T) {
 		}
 
 		trimmed := strings.TrimRight(stdout, "\n")
-		want := trimmed + "\x00" + trimmed + "\x00yes\x00"
+		want := trimmed + "\x00yes\x00"
 
 		if got := stderr.String(); got != want {
-			rt.Fatalf("$_, CELL, SEEN = %q, want %q\n%s", got, want, src)
+			rt.Fatalf("CELL, SEEN = %q, want %q\n%s", got, want, src)
 		}
 	})
 }
 
-// TestSavedScriptDefersCells checks that run defers a cell whose inputs are
-// unset, runs the cell once a later cell sets them, and that the script
-// reports a cell that still waits at the end with a failed exit status.
+// TestSavedScriptDefersCells checks that a cell that reads a variable runs
+// after the cell that sets it, whatever the editor order, and that the
+// script reports a cell whose input no cell sets.
 func TestSavedScriptDefersCells(t *testing.T) {
 	t.Parallel()
 
@@ -213,8 +213,8 @@ func TestSavedScriptDefersCells(t *testing.T) {
 		cmd.Stderr = &stderr
 
 		out, err := cmd.Output()
-		if blocked != (err != nil) {
-			rt.Fatalf("blocked=%v, err %v\n%s\n%s", blocked, err, stderr.String(), src)
+		if err != nil {
+			rt.Fatalf("bash: %v\n%s\n%s", err, stderr.String(), src)
 		}
 
 		if want := "wrote\nread " + value + "\nquote read " + value + "\n"; string(out) != want {

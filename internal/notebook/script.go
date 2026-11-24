@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"axk.sh/sherry/internal/runner"
@@ -12,211 +11,128 @@ import (
 	"axk.sh/sherry/internal/words"
 )
 
-// On disk, every cell with a marker except setup cells is a bash function
-// followed by a cellend marker with the inputs and outputs of the cell. A
-// generated main block lists the cells in file order with run, which the
-// start block defines to only queue the cell. The runners block at the end
-// holds every sherry helper and runs the queue.
-// The file then runs as a plain script: conditions decide which cells run,
-// and the cells share one shell, so variables flow from cell to cell.
+// On disk, the saved script runs top to bottom as a plain bash script. Save
+// sorts the cells so that a cell comes after the cells that set its inputs.
+// Every cell with a marker ends with an end line that lists its inputs and
+// outputs. Save writes plain bash around the body: the widget defaults, an
+// if that skips the cell when an input is unset, when no selected tag
+// matches or when the condition fails, and a capture of the stdout into
+// CELL[name] when a later cell reads it.
 //
-//	# %% cell deploy: if=[[ $ROLE == devops ]]
-//	cell_deploy() {
+//	### deploy: if=[[ $ROLE == devops ]]
+//	if [[ -z ${MANIFEST+set} ]]; then
+//	  echo 'sherry: cell deploy waits for MANIFEST' >&2
+//	elif [[ $ROLE == devops ]]; then
 //	kubectl apply -f "$MANIFEST"
-//	}
-//	# %% cellend deploy: inputs=MANIFEST outputs=
+//	fi
+//	##/ inputs=MANIFEST outputs=
 //
-//	# %% main:
-//	run deploy
-//
-//	# %% sherry runners %%
-//	...
-//
-// Load removes the wrappers, the cellend markers, the main block and both
-// sherry blocks; Save writes them again.
+// Load removes what Save wrote around the body, and only when Save would
+// write the same text again, so hand-written code stays as it is.
 
-// MainMarker opens the generated main block.
-const MainMarker = MarkerPrefix + " main:"
-
-// EndKind is the kind word of the marker that closes a cell.
-const EndKind = "cellend"
-
-// Attributes of the cellend marker. Both are comma-separated names.
+// Attributes of the end line. Both are comma-separated names.
 const (
 	InputsAttr  = "inputs"
 	OutputsAttr = "outputs"
 )
 
-// FuncPrefix starts the function name of every cell.
-const FuncPrefix = "cell_"
+// SherryMarker opens the block with the sherry code in the saved script.
+const SherryMarker = MarkerPrefix + " " + SherryName + ":"
 
-// RunFunc queues a cell by name. The main block calls it; the runners
-// block at the end runs the queued cells.
-const RunFunc = "run"
+// sherryBody declares CELL for the cells that capture their stdout.
+const sherryBody = "# CELL[name] holds the stdout of a cell that a later cell reads. CELL needs bash 4.\n" +
+	"declare -A " + runner.CellVar + "\n"
 
-// HelperPrefix starts the names of the sherry helpers in the saved script.
+// HelperPrefix starts the names of the sherry variables in the saved script.
 const HelperPrefix = "__sherry_"
 
-// StartMarker opens the block at the start of the saved script that defines
-// RunFunc. RunnersMarker opens the block at the end with the sherry helpers.
-const (
-	StartMarker   = MarkerPrefix + " sherry run %%"
-	RunnersMarker = MarkerPrefix + " sherry runners %%"
-)
+// stdoutVar holds the path of the file that captures the stdout of a cell.
+const stdoutVar = HelperPrefix + "stdout"
 
-// startBody defines RunFunc, which only queues the cell, because the
-// helpers that run it are defined at the end.
-const startBody = "# run queues a cell; the sherry runners at the end run the queue.\n" +
-	orderVar + "=()\n" + RunFunc + "() { " + orderVar + "+=(\"$@\"); }\n"
+// The old saved form wrapped each cell in a function, closed it with a
+// cellend marker and ran the cells from generated blocks. Load still reads
+// that form.
+const (
+	// EndKind is the kind word of the old marker that closes a cell.
+	EndKind = "cellend"
+	// FuncPrefix starts the function name of every cell in the old form.
+	FuncPrefix = "cell_"
+
+	oldMainMarker    = OldMarkerPrefix + " main:"
+	oldStartMarker   = OldMarkerPrefix + " sherry run %%"
+	oldRunnersMarker = OldMarkerPrefix + " sherry runners %%"
+)
 
 // lastName is $_, which sherry sets to the stdout of the previous cell.
 const lastName = "_"
 
-// Names of the main block helpers. metaFunc sets the __sherry_ locals of
-// tryFunc for one cell; tryFunc runs a cell or sets waitVar; endFunc
-// reports the cells that still wait.
-const (
-	lastVar  = HelperPrefix + "last"
-	waitVar  = HelperPrefix + "wait"
-	queueVar = HelperPrefix + "queue"
-	orderVar = HelperPrefix + "order"
-	metaFunc = HelperPrefix + "meta"
-	tryFunc  = HelperPrefix + "try"
-	runFunc  = HelperPrefix + "run"
-	endFunc  = HelperPrefix + "end"
-	mainFunc = HelperPrefix + "main"
-)
-
-// runnersPrelude starts the runners block.
-//
-// runFunc runs a cell when every input is set and its condition passes. It
-// sets $_ to the stdout of the previous cell, tees the stdout of the cell to
-// a file and stores the stdout in CELL[name], as sherry does. A cell with
-// an unset input goes to the queue; after every cell that ran, the queue is
-// retried until no queued cell can run. A failed condition clears $_. A PTY
-// cell runs without capture, so its stdout stays a terminal. A cell without
-// a name sets only $_. Bash 3 has no associative arrays, so there only $_
-// works. A widget default with an expression is set right before the
-// cell, from __sherry_pre. The process substitution keeps the cell in the main shell, so the
-// variables of the cell stay set. The helpers keep their state in __sherry_
-// names, because a cell function sees the locals of its caller.
-// With tags in TagsEnv, a cell with tags runs only when one of them is
-// selected, as on the page; a skipped cell clears $_ like a failed condition.
-//
-//nolint:dupword // Bash closes an if with fi and a loop with done.
-const runnersPrelude = `declare -A CELL=() 2>/dev/null || true
-` + lastVar + `=
-` + queueVar + `=()
-` + tryFunc + `() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_tags=
-  local __sherry_v __sherry_out __sherry_rc
-  ` + metaFunc + ` "$1" || { printf 'sherry: no cell %s\n' "$1" >&2; return 1; }
-  if [[ -n ${` + TagsEnv + `-} && -n $__sherry_tags ]]; then
-    for __sherry_v in ${` + TagsEnv + `//,/ }; do [[ $__sherry_tags == *,"$__sherry_v",* ]] && break; done
-    [[ $__sherry_tags == *,"$__sherry_v",* ]] || { ` + lastVar + `=; return 0; }
-  fi
-  [[ -z $__sherry_pre ]] || eval "$__sherry_pre"
-  for __sherry_v in $__sherry_in; do
-    [[ -n ${!__sherry_v+set} ]] || { ` + waitVar + `=1; return 0; }
-  done
-  if [[ -n $__sherry_cond ]] && ! ( eval "$__sherry_cond" ); then ` + lastVar + `=; return 0; fi
-  if [[ $__sherry_kind == pty ]]; then ` + lastVar + `=; "$__sherry_fn"; return; fi
-  __sherry_out=$(mktemp) || return
-  : "$` + lastVar + `"; "$__sherry_fn" > >(tee "$__sherry_out"); __sherry_rc=$?
-  [[ -z ${!-} ]] || wait "$!" 2>/dev/null
-  ` + lastVar + `=$(<"$__sherry_out")
-  rm -f "$__sherry_out"
-  [[ -z $__sherry_key || ${BASH_VERSINFO[0]} -lt 4 ]] || CELL[$__sherry_key]=$` + lastVar + `
-  return "$__sherry_rc"
-}
-` + runFunc + `() {
-  local __sherry_rc __sherry_more=1 __sherry_n
-  ` + waitVar + `=
-  ` + tryFunc + ` "$1"; __sherry_rc=$?
-  if [[ -n $` + waitVar + ` ]]; then ` + queueVar + `+=("$1"); return 0; fi
-  while [[ -n $__sherry_more && ${#` + queueVar + `[@]} -gt 0 ]]; do
-    __sherry_more=
-    set -- "${` + queueVar + `[@]}"
-    ` + queueVar + `=()
-    for __sherry_n; do
-      ` + waitVar + `=
-      ` + tryFunc + ` "$__sherry_n"
-      if [[ -n $` + waitVar + ` ]]; then ` + queueVar + `+=("$__sherry_n"); else __sherry_more=1; fi
-    done
-  done
-  return "$__sherry_rc"
-}
-` + endFunc + `() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_tags=
-  local __sherry_n __sherry_v __sherry_miss
-  [[ ${#` + queueVar + `[@]} -gt 0 ]] || return 0
-  for __sherry_n in "${` + queueVar + `[@]}"; do
-    ` + metaFunc + ` "$__sherry_n"
-    __sherry_miss=
-    for __sherry_v in $__sherry_in; do [[ -n ${!__sherry_v+set} ]] || __sherry_miss+=" $__sherry_v"; done
-    printf 'sherry: cell %s waits for%s\n' "$__sherry_n" "$__sherry_miss" >&2
-  done
-  return 1
-}
-` + mainFunc + `() {
-  local __sherry_n
-  for __sherry_n in ${` + orderVar + `[@]+"${` + orderVar + `[@]}"}; do ` + runFunc + ` "$__sherry_n"; done
-  ` + endFunc + `
-}
-`
-
-// emptyBody keeps the function of a cell without statements valid bash.
+// emptyBody keeps a wrapped cell without statements valid bash.
 const emptyBody = ":\n"
+
+// Bounds of the search in Load for the lines that Save wrote around a body.
+const (
+	maxPrologue = 64
+	maxEpilogue = 8
+)
 
 var (
 	openRe    = regexp.MustCompile(`^` + FuncPrefix + `[A-Za-z0-9_]*\(\) \{\n`)
-	nonFuncRe = regexp.MustCompile(`[^A-Za-z0-9_]+`)
+	cellRefRe = regexp.MustCompile(runner.CellVar + `\[["']?([^]"'$]+)["']?\]`)
 )
 
-// IsMain reports whether marker opens the generated main block.
-func IsMain(marker string) bool {
-	return strings.TrimRight(marker, "\r\n") == MainMarker
+// IsGenerated reports whether marker opens a block that Save writes and Load
+// drops: the sherry block, and the generated blocks of the old form.
+func IsGenerated(marker string) bool {
+	switch strings.TrimRight(marker, "\r\n") {
+	case SherryMarker, oldMainMarker, oldStartMarker, oldRunnersMarker:
+		return true
+	}
+
+	return false
 }
 
-// IsStart reports whether marker opens the start block.
-func IsStart(marker string) bool {
-	return strings.TrimRight(marker, "\r\n") == StartMarker
-}
-
-// IsRunners reports whether marker opens the runners block.
-func IsRunners(marker string) bool {
-	return strings.TrimRight(marker, "\r\n") == RunnersMarker
-}
-
-// End is the parsed cellend marker.
+// End is the parsed end line of a cell. Name is set only by the old form.
 type End struct {
 	Name    string
 	Inputs  []string
 	Outputs []string
 }
 
-// ParseEnd parses a cellend marker. ok is false for every other line.
+// ParseEnd parses an end line, or a cellend marker of the old form. ok is
+// false for every other line.
 func ParseEnd(marker string) (End, bool) {
-	match := markerRe.FindStringSubmatch(strings.TrimRight(marker, "\r\n"))
-	if match == nil {
-		return End{}, false
-	}
-
-	list, err := words.Split(match[1])
-	if err != nil || len(list) == 0 {
-		return End{}, false
-	}
-
+	line := strings.TrimRight(marker, "\r\n")
 	end := End{}
 
-	switch {
-	case list[0] == EndKind+":":
-		list = list[1:]
-	case list[0] == EndKind && len(list) > 1 && strings.HasSuffix(list[1], ":"):
-		end.Name = strings.TrimSuffix(list[1], ":")
-		list = list[2:]
-	default:
-		return End{}, false
+	var list []string
+
+	if match := endRe.FindStringSubmatch(line); match != nil {
+		split, err := words.Split(match[1])
+		if err != nil {
+			return End{}, false
+		}
+
+		list = split
+	} else {
+		match := oldMarkerRe.FindStringSubmatch(line)
+		if match == nil {
+			return End{}, false
+		}
+
+		split, err := words.Split(match[1])
+		if err != nil || len(split) == 0 {
+			return End{}, false
+		}
+
+		switch {
+		case split[0] == EndKind+":":
+			list = split[1:]
+		case split[0] == EndKind && len(split) > 1 && strings.HasSuffix(split[1], ":"):
+			end.Name = strings.TrimSuffix(split[1], ":")
+			list = split[2:]
+		default:
+			return End{}, false
+		}
 	}
 
 	for _, word := range list {
@@ -240,48 +156,22 @@ func splitNames(value string) []string {
 	return slices.DeleteFunc(strings.Split(value, ","), func(name string) bool { return name == "" })
 }
 
-// formatEnd writes the cellend marker of a cell with a trailing newline.
-func formatEnd(name string, inputs, outputs []string) (string, error) {
-	head, err := markerHead(EndKind, name)
-	if err != nil {
-		return "", err
-	}
-
-	return head + " " + InputsAttr + "=" + strings.Join(inputs, ",") +
-		" " + OutputsAttr + "=" + strings.Join(outputs, ",") + "\n", nil
-}
-
-// wrapped reports whether a cell with this marker is a function on disk.
-func wrapped(marker string) bool {
-	if marker == "" || IsMain(marker) {
-		return false
-	}
-
-	header, err := ParseMarker(marker)
-
-	return err == nil && header.Kind != KindSetup
-}
-
-// FuncName returns the function name of a cell; index makes unnamed cells
-// unique.
-func FuncName(name string, index int) string {
-	base := strings.Trim(nonFuncRe.ReplaceAllString(name, "_"), "_")
-	if base == "" {
-		base = strconv.Itoa(index)
-	}
-
-	return FuncPrefix + base
+// formatEnd writes the end line of a cell with a trailing newline.
+func formatEnd(inputs, outputs []string) string {
+	return EndPrefix + " " + InputsAttr + "=" + strings.Join(inputs, ",") +
+		" " + OutputsAttr + "=" + strings.Join(outputs, ",") + "\n"
 }
 
 // Load parses notebook source and returns the cells as the editor shows
-// them: without function wrappers, cellend markers and the main block.
-// Text after a cellend marker stays with the cell before it.
+// them: without the code that Save wrote around the bodies, the end lines
+// and the sherry block. Text after an end line stays with the cell before
+// it.
 func Load(src string) []Cell {
 	raw := Parse(src)
 	cells := make([]Cell, 0, len(raw))
 
-	for _, cell := range raw {
-		if IsMain(cell.Marker) || IsStart(cell.Marker) || IsRunners(cell.Marker) {
+	for index, cell := range raw {
+		if IsGenerated(cell.Marker) {
 			continue
 		}
 
@@ -293,8 +183,17 @@ func Load(src string) []Cell {
 			continue
 		}
 
-		if wrapped(cell.Marker) {
-			cell.Body = unwrap(cell.Body)
+		closed := index+1 < len(raw)
+		if closed {
+			_, closed = ParseEnd(raw[index+1].Marker)
+		}
+
+		if header, err := ParseMarker(cell.Marker); closed && cell.Marker != "" && err == nil {
+			if open := openRe.FindString(cell.Body); open != "" {
+				cell.Body = unwrap(cell.Body, open)
+			} else {
+				cell.Body = extract(header, cell.Body)
+			}
 		}
 
 		cells = append(cells, cell)
@@ -303,14 +202,9 @@ func Load(src string) []Cell {
 	return cells
 }
 
-// unwrap returns the function body, or body itself when it is not a
-// wrapper that Save wrote.
-func unwrap(body string) string {
-	open := openRe.FindString(body)
-	if open == "" {
-		return body
-	}
-
+// unwrap returns the function body of the old form, or body itself when it
+// is not a wrapper that Save wrote.
+func unwrap(body, open string) string {
 	inner := strings.TrimRight(body[len(open):], " \t\r\n")
 
 	inner, ok := strings.CutSuffix(inner, "}")
@@ -319,6 +213,77 @@ func unwrap(body string) string {
 	}
 
 	return strings.TrimSuffix(inner, emptyBody)
+}
+
+// extract returns the body inside the code that Save wrote around it. It
+// tries the shortest wrappers first and takes a body only when section
+// writes text again from it, with or without a capture; otherwise text is
+// the body.
+func extract(header Header, text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+
+	for total := 0; total <= min(len(lines), maxPrologue+maxEpilogue); total++ {
+		for head := max(0, total-maxEpilogue); head <= min(total, maxPrologue); head++ {
+			tail := total - head
+			if !wrapperEdges(lines, head, tail) {
+				continue
+			}
+
+			body := strings.Join(lines[head:len(lines)-tail], "")
+			if body, ok := rewrites(header, body, text); ok {
+				return body
+			}
+		}
+	}
+
+	return text
+}
+
+// wrapperEdges reports whether the lines next to a body that starts after
+// head lines and ends tail lines before the end can be lines that Save
+// wrote.
+func wrapperEdges(lines []string, head, tail int) bool {
+	if head+tail > len(lines) {
+		return false
+	}
+
+	if head > 0 {
+		last := lines[head-1]
+		if !strings.HasSuffix(last, "then\n") && last != "else\n" && last != "{\n" && !strings.HasPrefix(last, "export ") {
+			return false
+		}
+	}
+
+	if tail > 0 {
+		first := lines[len(lines)-tail]
+		if first != "fi\n" && !strings.HasPrefix(first, "} > ") {
+			return false
+		}
+	}
+
+	return true
+}
+
+// rewrites returns the body from which section writes text: body itself,
+// or the empty body when body is only the placeholder.
+func rewrites(header Header, body, text string) (string, bool) {
+	candidates := []string{body}
+	if body == emptyBody {
+		candidates = []string{"", body}
+	}
+
+	for _, candidate := range candidates {
+		for _, capture := range []bool{false, true} {
+			if got, err := section(header, candidate, capture); err == nil && got == text {
+				return candidate, true
+			}
+		}
+	}
+
+	return "", false
 }
 
 // Canonical is the body that Load returns after Save: trailing blank lines
@@ -333,8 +298,8 @@ func Canonical(body string) string {
 }
 
 // Inputs returns the names that a cell needs set before it runs: the
-// required reads of the body without $_ and CELL, which sherry and the main
-// block always provide.
+// required reads of the body without $_ and CELL, which sherry always
+// provides.
 func Inputs(analysis shellast.Analysis) []string {
 	return slices.DeleteFunc(slices.Clone(analysis.Required), func(name string) bool {
 		return name == lastName || name == runner.CellVar
@@ -351,150 +316,324 @@ func Outputs(analysis shellast.Analysis) []string {
 	return slices.Compact(names)
 }
 
-// Save writes cells as a runnable script. Bodies are wrapped in functions
-// and closed by cellend markers, markers are written in the current form,
-// and the main block sets the widget defaults and runs the cells. The
-// cellend markers carry the outputs from the analysis.
+// cellRefs returns the names in the CELL[name] reads of body.
+func cellRefs(body string) []string {
+	var names []string
+
+	for _, match := range cellRefRe.FindAllStringSubmatch(body, -1) {
+		if !slices.Contains(names, match[1]) {
+			names = append(names, match[1])
+		}
+	}
+
+	return names
+}
+
+// Save writes cells as a runnable script, sorted by dependency. Markers are
+// written in the current form and the end lines carry the outputs from the
+// analysis.
 func Save(cells []Cell) (string, error) {
 	return SaveOutputs(cells, nil)
 }
 
+// planned is a cell on its way to the saved script.
+type planned struct {
+	cell    Cell
+	header  Header
+	parsed  bool
+	body    string
+	inputs  []string
+	outputs []string
+	refs    []string
+}
+
 // SaveOutputs is Save with the outputs of the last run of a cell, by cell
-// index. They replace the outputs from the analysis in the cellend marker.
+// index. They replace the outputs from the analysis in the end line.
 func SaveOutputs(cells []Cell, runs map[int][]string) (string, error) {
-	out := make([]Cell, 0, len(cells)+1)
-	funcs := map[string]bool{}
-	ids := map[string]bool{}
+	var out []Cell
 
-	var widgets, calls, metas strings.Builder
+	offset := 0
 
-	seen := map[string]bool{}
+	if len(cells) > 0 && cells[0].Marker == "" {
+		out = append(out, cells[0])
+		offset = 1
+	}
 
-	for index, cell := range cells {
-		late, err := widgetDefaults(cell.Body, seen, &widgets)
+	plans := make([]planned, 0, len(cells)-offset)
+	captured := map[string]bool{}
+
+	for index := offset; index < len(cells); index++ {
+		cell := plan(cells[index], runs, index)
+		for _, name := range cell.refs {
+			captured[name] = true
+		}
+
+		plans = append(plans, cell)
+	}
+
+	if len(captured) > 0 {
+		out = append(out, Cell{Marker: SherryMarker + "\n", Body: sherryBody})
+	}
+
+	for _, index := range order(plans) {
+		cell, err := written(plans[index], captured)
 		if err != nil {
 			return "", err
 		}
 
-		if !wrapped(cell.Marker) {
-			widgets.WriteString(late)
-
-			if header, err := ParseMarker(cell.Marker); err == nil && cell.Marker != "" && !IsMain(cell.Marker) {
-				if marker, err := FormatMarker(header); err == nil {
-					cell.Marker = marker
-				}
-			}
-
-			out = append(out, Cell{Marker: cell.Marker, Body: cell.Body})
-
-			continue
-		}
-
-		outputs, ran := runs[index]
-
-		wrappedCell, meta, call, err := wrapCell(cell, index, outputs, ran, late, funcs, ids)
-		if err != nil {
-			return "", err
-		}
-
-		out = append(out, wrappedCell)
-
-		metas.WriteString(meta)
-		calls.WriteString(call)
+		out = append(out, cell)
 	}
-
-	start := 0
-	if len(out) > 0 && out[0].Marker == "" {
-		start = 1
-	}
-
-	out = slices.Insert(out, start, Cell{Marker: StartMarker + "\n", Body: startBody})
-
-	runners := runnersPrelude +
-		metaFunc + "() {\n  case $1 in\n" + metas.String() + "    *) return 1 ;;\n  esac\n}\n" + mainFunc + "\n"
-
-	out = append(out,
-		Cell{Marker: MainMarker + "\n", Body: widgets.String() + calls.String()},
-		Cell{Marker: RunnersMarker + "\n", Body: runners},
-	)
 
 	return Format(Spaced(out)), nil
 }
 
-// wrapCell returns the on-disk form of a cell that runs as a function: the
-// function and the cellend marker, the case branch of metaFunc and the run
-// line of the main block. outputs replace the outputs from the analysis
-// when ran is set. pre sets the widget defaults with expressions.
-func wrapCell(
-	cell Cell, index int, outputs []string, ran bool, pre string, funcs, ids map[string]bool,
-) (Cell, string, string, error) {
-	header, _ := ParseMarker(cell.Marker)
-
-	marker, err := FormatMarker(header)
+// plan analyzes one cell. A cell whose marker does not parse keeps its text.
+func plan(cell Cell, runs map[int][]string, index int) planned {
+	header, err := ParseMarker(cell.Marker)
 	if err != nil {
-		return Cell{}, "", "", err
+		return planned{cell: cell}
 	}
-
-	name := unique(FuncName(header.Name, index), funcs)
-
-	id := header.Name
-	if id == "" {
-		id = strconv.Itoa(index)
-	}
-
-	id = unique(id, ids)
 
 	body := Canonical(cell.Body)
 	analysis := shellast.Analyze(body)
 
-	if analysis.Statements == 0 {
-		body += emptyBody
-	}
-
+	outputs, ran := runs[index]
 	if !ran {
 		outputs = Outputs(analysis)
 	}
 
-	inputs := Inputs(analysis)
-
-	end, err := formatEnd(header.Name, inputs, outputs)
-	if err != nil {
-		return Cell{}, "", "", err
+	return planned{
+		cell: cell, header: header, parsed: true, body: body,
+		inputs: Inputs(analysis), outputs: outputs, refs: cellRefs(body),
 	}
-
-	meta, err := metaCase(id, name, header, inputs, pre)
-	if err != nil {
-		return Cell{}, "", "", err
-	}
-
-	quoted, err := words.Quote(id)
-	if err != nil {
-		return Cell{}, "", "", fmt.Errorf("cell %s name: %w", id, err)
-	}
-
-	return Cell{Marker: marker, Body: name + "() {\n" + body + "}\n" + end}, meta, RunFunc + " " + quoted + "\n", nil
 }
 
-// unique returns name, or name with a number suffix when taken already, and
-// marks the result as taken.
-func unique(name string, taken map[string]bool) string {
-	base := name
-	for suffix := 2; taken[name]; suffix++ {
-		name = base + "_" + strconv.Itoa(suffix)
+// written returns the saved form of a planned cell: the marker, and the
+// section with the end line as body.
+func written(cell planned, captured map[string]bool) (Cell, error) {
+	if !cell.parsed {
+		return cell.cell, nil
 	}
 
-	taken[name] = true
+	marker, err := FormatMarker(cell.header)
+	if err != nil {
+		return Cell{}, err
+	}
 
-	return name
+	text, err := section(cell.header, cell.body, cell.header.Name != "" && captured[cell.header.Name])
+	if err != nil {
+		return Cell{}, err
+	}
+
+	return Cell{Marker: marker, Body: text + formatEnd(cell.inputs, cell.outputs)}, nil
 }
 
-// widgetDefaults writes the defaults of the widgets in body that are not in
-// seen to widgets, and returns the defaults with expressions, which read
-// variables of earlier cells and so are set right before the cell runs.
-func widgetDefaults(body string, seen map[string]bool, widgets *strings.Builder) (string, error) {
+// order returns the cell indexes in the order of the saved script. Setup
+// cells come first. Every other cell comes after the cells that set its
+// inputs and the cells whose CELL[name] it reads; otherwise the editor
+// order stays. A cycle keeps the editor order for the cells in it.
+func order(plans []planned) []int {
+	deps := make([][]int, len(plans))
+
+	for index, cell := range plans {
+		for _, name := range cell.inputs {
+			deps[index] = appendProducer(deps[index], plans, index, func(other planned) bool {
+				return slices.Contains(other.outputs, name)
+			})
+		}
+
+		for _, name := range cell.refs {
+			deps[index] = appendProducer(deps[index], plans, index, func(other planned) bool {
+				return other.header.Name == name
+			})
+		}
+	}
+
+	result := make([]int, 0, len(plans))
+	placed := make([]bool, len(plans))
+
+	for index, cell := range plans {
+		if cell.parsed && cell.header.Kind == KindSetup {
+			result = append(result, index)
+			placed[index] = true
+		}
+	}
+
+	for len(result) < len(plans) {
+		next := -1
+
+		for index := range plans {
+			if !placed[index] && !slices.ContainsFunc(deps[index], func(dep int) bool { return !placed[dep] }) {
+				next = index
+
+				break
+			}
+		}
+
+		if next < 0 {
+			next = slices.Index(placed, false)
+		}
+
+		result = append(result, next)
+		placed[next] = true
+	}
+
+	return result
+}
+
+// appendProducer adds the cell that produces what index needs: the nearest
+// earlier cell that matches, or else the first later one.
+func appendProducer(deps []int, plans []planned, index int, matches func(planned) bool) []int {
+	for other := index - 1; other >= 0; other-- {
+		if plans[other].parsed && matches(plans[other]) {
+			return append(deps, other)
+		}
+	}
+
+	for other := index + 1; other < len(plans); other++ {
+		if plans[other].parsed && matches(plans[other]) {
+			return append(deps, other)
+		}
+	}
+
+	return deps
+}
+
+// section writes the body of a cell with the code around it: the widget
+// defaults, the if that decides whether the cell runs, and the capture of
+// the stdout into CELL[name] when capture is set. Setup cells get only the
+// defaults, and PTY cells never capture, so their stdout stays a terminal.
+func section(header Header, body string, capture bool) (string, error) {
+	body = Canonical(body)
+
+	defaults, defaulted, err := widgetDefaults(body)
+	if err != nil {
+		return "", err
+	}
+
+	if header.Kind == KindSetup {
+		return defaults + body, nil
+	}
+
+	// A widget with a default is always set, so only the other inputs can
+	// be unset.
+	inputs := slices.DeleteFunc(Inputs(shellast.Analyze(body)), func(name string) bool { return defaulted[name] })
+	guard := cellGuard(header)
+	capture = capture && header.Kind != KindPTY
+	inner := body
+
+	if inner == "" && (capture || guard != "" || len(inputs) > 0) {
+		inner = emptyBody
+	}
+
+	if capture {
+		if inner, err = captured(header.Name, inner); err != nil {
+			return "", err
+		}
+	}
+
+	inner, err = guarded(header.Name, inputs, guard, inner)
+	if err != nil {
+		return "", err
+	}
+
+	return defaults + inner, nil
+}
+
+// cellGuard is the bash test that runs the cell: the tag test and the
+// condition, or "" when the cell always runs.
+func cellGuard(header Header) string {
+	guard := tagGuard(header.Tags())
+
+	switch cond := strings.TrimSpace(header.Cond); {
+	case cond != "" && guard != "":
+		return guard + " && { " + cond + "; }"
+	case cond != "":
+		return cond
+	}
+
+	return guard
+}
+
+// captured wraps inner so that its stdout also goes to CELL[name].
+func captured(name, inner string) (string, error) {
+	key, err := words.Quote(name)
+	if err != nil {
+		return "", fmt.Errorf("cell %s: %w", name, err)
+	}
+
+	// wait on its own line hangs under bash -c: tee never sees the end of
+	// its input. On the line of the redirection it returns.
+	return stdoutVar + "=$(mktemp)\n{\n" + inner + "} > >(tee \"$" + stdoutVar + "\"); wait \"$!\" 2>/dev/null\n" +
+		runner.CellVar + "[" + key + "]=$(<\"$" + stdoutVar + "\")\n" +
+		"rm -f \"$" + stdoutVar + "\"\n", nil
+}
+
+// guarded wraps inner in an if that reports an unset input on stderr and
+// runs inner only when guard succeeds.
+func guarded(name string, inputs []string, guard, inner string) (string, error) {
+	if len(inputs) == 0 {
+		if guard == "" {
+			return inner, nil
+		}
+
+		return "if " + guard + "; then\n" + inner + "fi\n", nil
+	}
+
+	message, err := words.Quote(strings.Join(slices.DeleteFunc(
+		[]string{"sherry: cell", name, "waits for", strings.Join(inputs, " ")},
+		func(word string) bool { return word == "" }), " "))
+	if err != nil {
+		return "", fmt.Errorf("cell %s: %w", name, err)
+	}
+
+	branch := "else\n"
+	if guard != "" {
+		branch = "elif " + guard + "; then\n"
+	}
+
+	return "if " + unsetTest(inputs) + "; then\n  echo " + message + " >&2\n" + branch + inner + "fi\n", nil
+}
+
+// unsetTest is the bash test that succeeds when one of names is unset.
+func unsetTest(names []string) string {
+	tests := make([]string, len(names))
+	for i, name := range names {
+		tests[i] = "-z ${" + name + "+set}"
+	}
+
+	return "[[ " + strings.Join(tests, " || ") + " ]]"
+}
+
+// tagGuard is the bash test that succeeds when TagsEnv is empty or holds
+// one of tags, or "" for a cell without tags.
+func tagGuard(tags []string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+
+	tests := []string{"-z ${" + TagsEnv + "-}"}
+
+	for _, tag := range tags {
+		quoted, err := words.Quote(tag)
+		if err != nil || quoted == "" {
+			quoted = "''"
+		}
+
+		tests = append(tests, ",$"+TagsEnv+", == *,"+quoted+",*")
+	}
+
+	return "[[ " + strings.Join(tests, " || ") + " ]]"
+}
+
+// widgetDefaults writes the defaults of the widgets in body that the
+// environment does not set, and returns the names that get a default.
+func widgetDefaults(body string) (string, map[string]bool, error) {
 	declared, _ := ParseWidgets(body)
+	seen := map[string]bool{}
+	defaulted := map[string]bool{}
 
-	var late strings.Builder
+	var out strings.Builder
 
 	for _, widget := range declared {
 		if seen[widget.Name] || !words.IsIdent(widget.Name) {
@@ -505,50 +644,18 @@ func widgetDefaults(body string, seen map[string]bool, widgets *strings.Builder)
 
 		value, ok, err := scriptDefault(widget)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 
-		if !ok {
-			continue
-		}
+		if ok {
+			defaulted[widget.Name] = true
 
-		target := widgets
-		if len(widget.Exprs) > 0 {
-			target = &late
+			out.WriteString(`[ -n "${` + widget.Name + `+set}" ] || ` + widget.Name + "=" + value + "\n")
+			out.WriteString("export " + widget.Name + "\n")
 		}
-
-		target.WriteString(`[ -n "${` + widget.Name + `+set}" ] || ` + widget.Name + "=" + value + "\n")
-		target.WriteString("export " + widget.Name + "\n")
 	}
 
-	return late.String(), nil
-}
-
-// metaCase writes the case branch of metaFunc for one cell.
-func metaCase(id, fn string, header Header, inputs []string, pre string) (string, error) {
-	tags := ""
-	if list := header.Tags(); len(list) > 0 {
-		tags = "," + strings.Join(list, ",") + ","
-	}
-
-	values := []string{id, header.Name, string(header.Kind), strings.Join(inputs, " "), header.Cond, pre, tags}
-	quoted := make([]string, len(values))
-
-	for i, value := range values {
-		word, err := words.Quote(value)
-		if err != nil {
-			return "", fmt.Errorf("cell %s: %w", id, err)
-		}
-
-		if word == "" {
-			word = "''"
-		}
-
-		quoted[i] = word
-	}
-
-	return "    " + quoted[0] + ") __sherry_fn=" + fn + " __sherry_key=" + quoted[1] + " __sherry_kind=" + quoted[2] +
-		" __sherry_in=" + quoted[3] + " __sherry_cond=" + quoted[4] + " __sherry_pre=" + quoted[5] + " __sherry_tags=" + quoted[6] + " ;;\n", nil
+	return out.String(), defaulted, nil
 }
 
 // scriptDefault returns the shell word that sets the default of widget in

@@ -562,9 +562,13 @@ func TestSaveWritesRunOutputs(t *testing.T) {
 
 	ends := map[string][]string{}
 
+	name := ""
+
 	for _, raw := range notebook.Parse(string(saved)) {
 		if end, ok := notebook.ParseEnd(raw.Marker); ok {
-			ends[end.Name] = end.Outputs
+			ends[name] = end.Outputs
+		} else if header, err := notebook.ParseMarker(raw.Marker); err == nil {
+			name = header.Name
 		}
 	}
 

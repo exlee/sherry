@@ -1,7 +1,8 @@
 // Package notebook parses and formats sherry notebooks.
 //
-// A notebook is a plain bash script. A line that starts with "# %%" opens a
-// new cell. Parse and Format are lossless: Format(Parse(s)) == s.
+// A notebook is a plain bash script. A line "### NAME:" opens a new cell and
+// a line that starts with "##/" closes one. The old "# %%" lines still load.
+// Parse and Format are lossless: Format(Parse(s)) == s.
 package notebook
 
 import (
@@ -29,8 +30,19 @@ func Kinds() []Kind {
 	return []Kind{KindCell, KindSetup, KindPTY}
 }
 
-// MarkerPrefix opens every marker line that Format writes.
-const MarkerPrefix = "# %%"
+// MarkerPrefix opens every marker line that Format writes. EndPrefix opens
+// the line that closes a cell in the saved script. OldMarkerPrefix opens the
+// markers of the old form, which Parse still reads.
+const (
+	MarkerPrefix    = "###"
+	EndPrefix       = "##/"
+	OldMarkerPrefix = "# %%"
+)
+
+// SherryName names the block of sherry code in the saved script. A cell with
+// this name or a kind word as name keeps the kind word in its marker:
+// "### cell sherry:".
+const SherryName = "sherry"
 
 // Marker attributes.
 const (
@@ -49,7 +61,7 @@ const (
 const CondKeyword = "if"
 
 // CondAttr holds the condition at the end of a marker:
-// "# %% cell deploy: if=[[ $ROLE == devops ]]". The value is bash and runs
+// "### deploy: if=[[ $ROLE == devops ]]". The value is bash and runs
 // to the end of the line, so it needs no quotes.
 const CondAttr = "if"
 
@@ -64,7 +76,9 @@ var (
 )
 
 var (
-	markerRe = regexp.MustCompile(`^#[ \t]*%%([ \t].*)?$`)
+	oldMarkerRe = regexp.MustCompile(`^#[ \t]*%%([ \t].*)?$`)
+	newMarkerRe = regexp.MustCompile(`^` + MarkerPrefix + `[ \t]+(.*)$`)
+	endRe       = regexp.MustCompile(`^` + EndPrefix + `([ \t].*)?$`)
 	// condRe finds a candidate condition keyword: a separate word with text
 	// after it.
 	condRe = regexp.MustCompile(`(?:^|[ \t])` + CondKeyword + `[ \t]+\S`)
@@ -140,9 +154,43 @@ func splitCond(text string) (string, string) {
 	return text, ""
 }
 
-// IsMarker reports whether line (without its newline) opens a cell.
+// IsMarker reports whether line (without its newline) opens or closes a
+// cell.
 func IsMarker(line string) bool {
-	return markerRe.MatchString(strings.TrimSuffix(line, "\r"))
+	line = strings.TrimSuffix(line, "\r")
+	_, ok := markerText(line)
+
+	return ok || endRe.MatchString(line)
+}
+
+// markerText returns the text after the prefix of a marker that opens a
+// cell. A "###" line is a marker only when its first or second word ends
+// with a colon, so that "### Section ###" comments stay text.
+func markerText(line string) (string, bool) {
+	if match := oldMarkerRe.FindStringSubmatch(line); match != nil {
+		return match[1], true
+	}
+
+	match := newMarkerRe.FindStringSubmatch(line)
+	if match == nil {
+		return "", false
+	}
+
+	head, _ := splitCond(match[1])
+
+	list, err := words.Split(head)
+	if err != nil {
+		return "", false
+	}
+
+	switch {
+	case len(list) > 0 && strings.HasSuffix(list[0], ":"):
+	case len(list) > 1 && strings.HasSuffix(list[1], ":") && !strings.Contains(list[0], "="):
+	default:
+		return "", false
+	}
+
+	return " " + match[1], true
 }
 
 // Parse splits src into cells. Text before the first marker becomes a cell
@@ -178,14 +226,14 @@ func Parse(src string) []Cell {
 // Format joins cells into notebook source. Format(Parse(s)) == s for every s.
 // Cells that Parse cannot produce are repaired: a missing newline before a
 // marker is added, and a cell after the first one without a marker gets the
-// bare MarkerPrefix marker.
+// marker of a plain cell without a name.
 func Format(cells []Cell) string {
 	var b strings.Builder
 
 	for i, cell := range cells {
 		marker := cell.Marker
 		if i > 0 && !IsMarker(strings.TrimSuffix(marker, "\n")) {
-			marker = MarkerPrefix + "\n"
+			marker = MarkerPrefix + " " + string(KindCell) + ":\n"
 		}
 
 		if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
@@ -207,9 +255,10 @@ func Format(cells []Cell) string {
 // ParseMarker parses a marker line. An empty marker (the implicit first
 // cell) yields a plain cell header.
 //
-// Grammar: "# %%" [kind ":"] [name] {key=value} ["if" condition]. The type
-// attribute overrides the kind prefix. The condition is bash and runs to the
-// end of the line.
+// Grammar: "###" [kind] [name] ":" {key=value} ["if=" condition]. A single
+// word before the colon is the kind when it is a kind word, and else the
+// name of a plain cell. The type attribute overrides the kind. The condition
+// is bash and runs to the end of the line. The old "# %%" form also parses.
 func ParseMarker(marker string) (Header, error) {
 	header := Header{Kind: KindCell, Attrs: map[string]string{}}
 
@@ -218,12 +267,12 @@ func ParseMarker(marker string) (Header, error) {
 		return header, nil
 	}
 
-	match := markerRe.FindStringSubmatch(line)
-	if match == nil {
+	match, ok := markerText(line)
+	if !ok {
 		return header, fmt.Errorf("%q: %w", line, ErrNotMarker)
 	}
 
-	text, cond := splitCond(match[1])
+	text, cond := splitCond(match)
 	header.Cond = cond
 
 	list, err := words.Split(text)
@@ -271,12 +320,18 @@ func ParseMarker(marker string) (Header, error) {
 }
 
 // markerHeadWords sets the kind and the name of header from the words
-// before the colon and returns the words after it: "kind name: ...", or
-// "kind: ..." where the old form may name the cell after the colon.
+// before the colon and returns the words after it: "kind name: ...",
+// "name: ..." for a plain cell, or "kind: ..." where the old form may name
+// the cell after the colon.
 func markerHeadWords(header *Header, list []string) []string {
 	switch {
 	case len(list) > 0 && strings.HasSuffix(list[0], ":"):
-		header.Kind = Kind(strings.TrimSuffix(list[0], ":"))
+		word := strings.TrimSuffix(list[0], ":")
+		if slices.Contains(Kinds(), Kind(word)) {
+			header.Kind = Kind(word)
+		} else {
+			header.Name = word
+		}
 
 		return list[1:]
 	case len(list) > 1 && strings.HasSuffix(list[1], ":") && !strings.Contains(list[0], "="):
@@ -334,7 +389,9 @@ func FormatMarker(header Header) (string, error) {
 	return strings.Join(parts, " ") + "\n", nil
 }
 
-// markerHead writes "# %% kind name:", or "# %% kind:" without a name.
+// markerHead writes "### name:" for a plain cell, "### kind name:" for the
+// other kinds and for names that read as a kind word, and "### kind:"
+// without a name.
 func markerHead(kind, name string) (string, error) {
 	if name == "" {
 		return MarkerPrefix + " " + kind + ":", nil
@@ -347,6 +404,10 @@ func markerHead(kind, name string) (string, error) {
 	quoted, err := words.Quote(name)
 	if err != nil {
 		return "", fmt.Errorf("marker name: %w", err)
+	}
+
+	if kind == string(KindCell) && name != SherryName && !slices.Contains(Kinds(), Kind(name)) {
+		return MarkerPrefix + " " + quoted + ":", nil
 	}
 
 	return MarkerPrefix + " " + kind + " " + quoted + ":", nil

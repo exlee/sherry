@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
-import { NAME_ALPHABET, NAME_LENGTH, shortName } from "./names.ts";
+import { ADJECTIVES, NOUNS, SEPARATOR, shortName } from "./names.ts";
 
 // seeded returns a mulberry32 generator, so a test run is repeatable.
 function seeded(seed: number): () => number {
@@ -15,7 +15,7 @@ function seeded(seed: number): () => number {
   };
 }
 
-test("a new name is free, has the set length and uses only the alphabet", () => {
+test("a new name is free and starts with an adjective and a noun", () => {
   fc.assert(
     fc.property(fc.integer(), fc.integer({ min: 0, max: 50 }), (seed, takenCount) => {
       const random = seeded(seed);
@@ -23,8 +23,18 @@ test("a new name is free, has the set length and uses only the alphabet", () => 
       for (let r = 0; r < takenCount; r++) taken.add(shortName(taken, random));
       const name = shortName(taken, random);
       assert.equal(taken.has(name), false);
-      assert.equal(name.length, NAME_LENGTH);
-      for (const ch of name) assert.ok(NAME_ALPHABET.includes(ch));
+      const [adjective = "", noun = ""] = name.split(SEPARATOR);
+      assert.ok(ADJECTIVES.includes(adjective));
+      assert.ok(NOUNS.includes(noun));
+    }),
+  );
+});
+
+test("a name stays free when every pair is taken", () => {
+  const taken = new Set(ADJECTIVES.flatMap((adjective) => NOUNS.map((noun) => adjective + SEPARATOR + noun)));
+  fc.assert(
+    fc.property(fc.integer(), (seed) => {
+      assert.equal(taken.has(shortName(taken, seeded(seed))), false);
     }),
   );
 });

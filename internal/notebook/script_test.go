@@ -3,6 +3,7 @@ package notebook_test
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,8 +28,9 @@ func bodyGen() *rapid.Generator[string] {
 
 func markerGen() *rapid.Generator[string] {
 	return rapid.SampledFrom([]string{
-		"# %% cell: fetch\n", "# %% cell: fetch\n", "# %% pty: shell\n", "# %% setup:\n", "# %% cell: my cell!\n",
-		"# %% cell: deploy tags=devops if [[ $ROLE == devops ]]\n", "# %%\n", "# %% cell: bad kind=\n",
+		"# %% cell: fetch\n", "### fetch:\n", "# %% pty: shell\n", "### setup:\n", "### 'my cell!':\n",
+		"### deploy: tags=devops if=[[ $ROLE == devops ]]\n", "# %%\n", "### cell: bad kind=\n", "### cell setup:\n",
+		"### show: tags=a,b if=[[ -n $x ]] || true\n",
 	})
 }
 
@@ -46,7 +48,8 @@ func sameMarker(a, b string) bool {
 }
 
 // TestSaveLoadRoundTrip checks that Load gives back the cells that Save
-// wrote, with canonical bodies and markers of the same header, and that saving again is stable.
+// wrote, in any order, with canonical bodies and markers of the same header,
+// and that saving again is stable.
 func TestSaveLoadRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -71,10 +74,17 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			t.Fatalf("%q loads %d cells, want %d", src, len(loaded), len(cells))
 		}
 
-		for i, cell := range cells {
-			if !sameMarker(loaded[i].Marker, cell.Marker) || notebook.Canonical(loaded[i].Body) != notebook.Canonical(cell.Body) {
-				t.Fatalf("cell %d loads as %q, want %q\nsource:\n%s", i, loaded[i], cell, src)
+		left := slices.Clone(loaded)
+
+		for _, cell := range cells {
+			index := slices.IndexFunc(left, func(got notebook.Cell) bool {
+				return sameMarker(got.Marker, cell.Marker) && notebook.Canonical(got.Body) == notebook.Canonical(cell.Body)
+			})
+			if index < 0 {
+				t.Fatalf("cell %q does not load back from:\n%s\nloaded %q", cell, src, loaded)
 			}
+
+			left = slices.Delete(left, index, index+1)
 		}
 
 		again, err := notebook.Save(loaded)
@@ -102,7 +112,7 @@ func TestLoadKeepsUnwrappedFiles(t *testing.T) {
 	})
 }
 
-// TestSaveSetsOnlyDeclaredDefaults checks that the main block assigns a
+// TestSaveSetsOnlyDeclaredDefaults checks that the saved script assigns a
 // widget only when the widget declares a default; the others stay unset.
 func TestSaveSetsOnlyDeclaredDefaults(t *testing.T) {
 	t.Parallel()
@@ -116,20 +126,19 @@ func TestSaveSetsOnlyDeclaredDefaults(t *testing.T) {
 			line += " " + notebook.AttrDefault + "=" + rapid.StringMatching(`[a-z]{1,5}`).Draw(t, "value")
 		}
 
-		saved, err := notebook.Save([]notebook.Cell{{Marker: notebook.MarkerPrefix + " cell: c\n", Body: line + "\necho \"$" + name + "\"\n"}})
+		saved, err := notebook.Save([]notebook.Cell{{Marker: notebook.MarkerPrefix + " c:\n", Body: line + "\necho \"$" + name + "\"\n"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		_, main, _ := strings.Cut(saved, notebook.MainMarker)
-		if assigns := strings.Contains(main, name+"="); assigns != withDefault {
-			t.Fatalf("default %v, main block assigns %v:\n%s", withDefault, assigns, main)
+		if assigns := strings.Contains(saved, name+"="); assigns != withDefault {
+			t.Fatalf("default %v, script assigns %v:\n%s", withDefault, assigns, saved)
 		}
 	})
 }
 
-// TestCellEndListsIO checks that every saved cell function is followed by a
-// cellend marker whose inputs are the required reads of the body, and whose
+// TestCellEndListsIO checks that every saved cell is followed by an end
+// line whose inputs are the required reads of the body, and whose
 // outputs are the outputs of the last run when one is given.
 func TestCellEndListsIO(t *testing.T) {
 	t.Parallel()
@@ -173,21 +182,33 @@ func TestCellEndListsIO(t *testing.T) {
 	})
 }
 
-// TestSherryCodeIsFencedOff checks that the saved script keeps the sherry
-// helpers in the runners block at the end, that the only other sherry code
-// is the start block, and that Load drops both blocks.
-func TestSherryCodeIsFencedOff(t *testing.T) {
+// TestSaveOrdersByInputs checks that the saved script puts every cell after
+// the cell that sets its inputs, whatever the editor order, and that Load
+// drops the sherry block.
+func TestSaveOrdersByInputs(t *testing.T) {
 	t.Parallel()
 
 	rapid.Check(t, func(t *rapid.T) {
-		var cells []notebook.Cell
+		count := rapid.IntRange(1, 6).Draw(t, "count")
+		editor := rapid.Permutation(rapid.Just(seq(count)).Example()).Draw(t, "editor")
+		cells := make([]notebook.Cell, 0, count)
 
-		if rapid.Bool().Draw(t, "shebang") {
-			cells = append(cells, notebook.Cell{Body: shebang})
-		}
+		for _, rank := range editor {
+			var body strings.Builder
 
-		for range rapid.IntRange(0, 4).Draw(t, "count") {
-			cells = append(cells, notebook.Cell{Marker: markerGen().Draw(t, "marker"), Body: bodyGen().Draw(t, "body")})
+			body.WriteString("V" + strconv.Itoa(rank) + "=1\n")
+
+			for _, read := range rapid.SliceOfNDistinct(rapid.IntRange(0, count-1), 0, 3, rapid.ID).Draw(t, "reads") {
+				if read < rank {
+					body.WriteString("echo \"$V" + strconv.Itoa(read) + "\"\n")
+				}
+			}
+
+			if rapid.Bool().Draw(t, "quote") && rank > 0 {
+				body.WriteString("echo \"${CELL[c0]}\"\n")
+			}
+
+			cells = append(cells, notebook.Cell{Marker: notebook.MarkerPrefix + " c" + strconv.Itoa(rank) + ":\n", Body: body.String()})
 		}
 
 		src, err := notebook.Save(cells)
@@ -195,33 +216,32 @@ func TestSherryCodeIsFencedOff(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		raw := notebook.Parse(src)
-		if last := raw[len(raw)-1]; !notebook.IsRunners(last.Marker) {
-			t.Fatalf("last block %q, want the runners block\n%s", last.Marker, src)
-		}
-
-		starts := 0
-
-		for _, cell := range raw[:len(raw)-1] {
-			if notebook.IsStart(cell.Marker) {
-				starts++
-
-				continue
-			}
-
-			if strings.Contains(cell.Body, notebook.HelperPrefix) {
-				t.Fatalf("block %q holds sherry helpers\n%s", cell.Marker, src)
-			}
-		}
-
-		if starts != 1 {
-			t.Fatalf("%d start blocks, want 1\n%s", starts, src)
-		}
+		set := map[string]bool{}
 
 		for _, cell := range notebook.Load(src) {
-			if notebook.IsStart(cell.Marker) || notebook.IsRunners(cell.Marker) {
+			if notebook.IsGenerated(cell.Marker) {
 				t.Fatalf("Load kept %q", cell.Marker)
+			}
+
+			analysis := shellast.Analyze(cell.Body)
+			for _, input := range notebook.Inputs(analysis) {
+				if !set[input] {
+					t.Fatalf("cell %q reads %s before a cell sets it\n%s", cell.Marker, input, src)
+				}
+			}
+
+			for _, output := range notebook.Outputs(analysis) {
+				set[output] = true
 			}
 		}
 	})
+}
+
+func seq(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+
+	return out
 }
