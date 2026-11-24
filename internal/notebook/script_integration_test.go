@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -221,6 +223,63 @@ func TestSavedScriptDefersCells(t *testing.T) {
 
 		if blocked && !strings.Contains(stderr.String(), "NEVER_SET") {
 			rt.Fatalf("stderr %q does not name the missing input", stderr.String())
+		}
+	})
+}
+
+// TestSavedScriptFiltersTags checks that the saved script runs the cells as
+// the page shows them for the tags in notebook.TagsEnv: with tags selected,
+// only cells that have a selected tag run, and cells without tags always run.
+func TestSavedScriptFiltersTags(t *testing.T) {
+	t.Parallel()
+
+	pool := []string{"devops", "sre", "vendor"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		tagSets := rapid.SliceOfN(rapid.SliceOfNDistinct(rapid.SampledFrom(pool), 0, len(pool), rapid.ID[string]), 1, 4).
+			Draw(rt, "cells")
+		selected := rapid.SliceOfNDistinct(rapid.SampledFrom(pool), 0, len(pool), rapid.ID[string]).Draw(rt, "selected")
+
+		cells := make([]notebook.Cell, 0, len(tagSets))
+
+		var want strings.Builder
+
+		for index, tags := range tagSets {
+			name := "c" + strconv.Itoa(index)
+			marker := "# %% cell " + name + ":"
+
+			if len(tags) > 0 {
+				marker += " " + notebook.TagsAttr + "=" + strings.Join(tags, ",")
+			}
+
+			cells = append(cells, notebook.Cell{Marker: marker + "\n", Body: "echo " + name + "\n"})
+
+			if len(selected) == 0 || len(tags) == 0 || slices.ContainsFunc(tags, func(tag string) bool {
+				return slices.Contains(selected, tag)
+			}) {
+				want.WriteString(name + "\n")
+			}
+		}
+
+		src, err := notebook.Save(cells)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", src)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+
+		if len(selected) > 0 {
+			cmd.Env = append(cmd.Env, notebook.TagsEnv+"="+strings.Join(selected, ","))
+		}
+
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			rt.Fatalf("bash: %v\n%s\n%s", err, out, src)
+		}
+
+		if string(out) != want.String() {
+			rt.Fatalf("selected %v printed %q, want %q\n%s", selected, out, want.String(), src)
 		}
 	})
 }

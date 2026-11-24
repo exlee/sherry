@@ -132,7 +132,10 @@ no entry. With bash 3, only `$_` works.
 `tags=` is a comma-separated list. The page header has a button per tag.
 With tags selected, the page shows only the cells that have a selected tag;
 cells without tags always show. The selection is in the URL hash, for
-example `#tags=devops`, so a link can carry it.
+example `#tags=devops`, so a link can carry it. In a plain script run,
+`SHERRY_TAGS` selects the tags the same way:
+`SHERRY_TAGS=devops,sre bash file.sh` runs the untagged cells and the cells
+tagged `devops` or `sre`.
 
 `if=` holds a bash condition that runs to the end of the marker line, so it
 needs no quotes. The runners check the same condition when the file runs as a

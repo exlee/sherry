@@ -100,15 +100,21 @@ const (
 // cell, from __sherry_pre. The process substitution keeps the cell in the main shell, so the
 // variables of the cell stay set. The helpers keep their state in __sherry_
 // names, because a cell function sees the locals of its caller.
+// With tags in TagsEnv, a cell with tags runs only when one of them is
+// selected, as on the page; a skipped cell clears $_ like a failed condition.
 //
 //nolint:dupword // Bash closes an if with fi and a loop with done.
 const runnersPrelude = `declare -A CELL=() 2>/dev/null || true
 ` + lastVar + `=
 ` + queueVar + `=()
 ` + tryFunc + `() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre=
+  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_tags=
   local __sherry_v __sherry_out __sherry_rc
   ` + metaFunc + ` "$1" || { printf 'sherry: no cell %s\n' "$1" >&2; return 1; }
+  if [[ -n ${` + TagsEnv + `-} && -n $__sherry_tags ]]; then
+    for __sherry_v in ${` + TagsEnv + `//,/ }; do [[ $__sherry_tags == *,"$__sherry_v",* ]] && break; done
+    [[ $__sherry_tags == *,"$__sherry_v",* ]] || { ` + lastVar + `=; return 0; }
+  fi
   [[ -z $__sherry_pre ]] || eval "$__sherry_pre"
   for __sherry_v in $__sherry_in; do
     [[ -n ${!__sherry_v+set} ]] || { ` + waitVar + `=1; return 0; }
@@ -141,7 +147,7 @@ const runnersPrelude = `declare -A CELL=() 2>/dev/null || true
   return "$__sherry_rc"
 }
 ` + endFunc + `() {
-  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre=
+  local __sherry_fn= __sherry_key= __sherry_kind= __sherry_in= __sherry_cond= __sherry_pre= __sherry_tags=
   local __sherry_n __sherry_v __sherry_miss
   [[ ${#` + queueVar + `[@]} -gt 0 ]] || return 0
   for __sherry_n in "${` + queueVar + `[@]}"; do
@@ -520,7 +526,12 @@ func widgetDefaults(body string, seen map[string]bool, widgets *strings.Builder)
 
 // metaCase writes the case branch of metaFunc for one cell.
 func metaCase(id, fn string, header Header, inputs []string, pre string) (string, error) {
-	values := []string{id, header.Name, string(header.Kind), strings.Join(inputs, " "), header.Cond, pre}
+	tags := ""
+	if list := header.Tags(); len(list) > 0 {
+		tags = "," + strings.Join(list, ",") + ","
+	}
+
+	values := []string{id, header.Name, string(header.Kind), strings.Join(inputs, " "), header.Cond, pre, tags}
 	quoted := make([]string, len(values))
 
 	for i, value := range values {
@@ -537,7 +548,7 @@ func metaCase(id, fn string, header Header, inputs []string, pre string) (string
 	}
 
 	return "    " + quoted[0] + ") __sherry_fn=" + fn + " __sherry_key=" + quoted[1] + " __sherry_kind=" + quoted[2] +
-		" __sherry_in=" + quoted[3] + " __sherry_cond=" + quoted[4] + " __sherry_pre=" + quoted[5] + " ;;\n", nil
+		" __sherry_in=" + quoted[3] + " __sherry_cond=" + quoted[4] + " __sherry_pre=" + quoted[5] + " __sherry_tags=" + quoted[6] + " ;;\n", nil
 }
 
 // scriptDefault returns the shell word that sets the default of widget in

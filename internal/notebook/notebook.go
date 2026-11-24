@@ -38,6 +38,10 @@ const (
 	TypeAttr = "type"
 	// TagsAttr is a comma-separated list of tags. The page filters cells by tag.
 	TagsAttr = "tags"
+
+	// TagsEnv holds the comma-separated tags that select the cells when the
+	// saved script runs in bash, as the tag buttons do on the page.
+	TagsEnv = "SHERRY_TAGS"
 )
 
 // CondKeyword starts the condition in the old marker form:
