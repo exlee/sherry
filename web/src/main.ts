@@ -8,7 +8,7 @@ import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 import { shortName } from "./names.ts";
 import { playRuns } from "./status.ts";
 import { allTags, formatHash, parseHash, shown } from "./tags.ts";
-import { CODE_SIZE_DELTA, fontSize, fontStack, parseStyle, withStyle, type DocStyle } from "./docstyle.ts";
+import { CODE_SIZE_DELTA, fontSize, fontStack, parseStyle, withColors, withStyle, type DocStyle } from "./docstyle.ts";
 import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
@@ -80,6 +80,8 @@ class App implements CellHost {
   private defaultTheme = "";
   // Style line of the document as last applied.
   private style = "";
+  // colors value of the style line, applied on top of every theme.
+  private colors: string | undefined;
   private readonly baseFonts = {
     sans: getComputedStyle(document.documentElement).getPropertyValue("--sans").trim(),
     mono: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
@@ -635,6 +637,7 @@ class App implements CellHost {
     this.style = key;
     applyFonts(style, this.baseFonts);
     for (const cell of this.cells) cell.setFont();
+    this.colors = style.colors;
     this.pickTheme(style.theme ?? storageGet(THEME_KEY) ?? this.defaultTheme, false);
   }
 
@@ -652,8 +655,9 @@ class App implements CellHost {
   }
 
   private pickTheme(name: string, remember: boolean): void {
-    const theme = this.themes.find((t) => t.name === name) ?? this.themes[0];
-    if (!theme) return;
+    const base = this.themes.find((t) => t.name === name) ?? this.themes[0];
+    if (!base) return;
+    const theme = withColors(base, this.colors);
     this.current = theme;
     this.themeSelect.value = theme.name;
     applyTheme(theme);

@@ -9,7 +9,7 @@ export const STYLE_PREFIX = "# sherry:";
 
 // Keys of the style line. font is the text font, mono the code font, size
 // the base font size in pixels.
-export const STYLE_KEYS = ["theme", "font", "mono", "size"] as const;
+export const STYLE_KEYS = ["theme", "font", "mono", "size", "colors"] as const;
 export type StyleKey = (typeof STYLE_KEYS)[number];
 export type DocStyle = Partial<Record<StyleKey, string>>;
 
@@ -111,4 +111,29 @@ export function fontSize(value: string | undefined): number | undefined {
   if (value === undefined || !/^\d+(\.\d+)?(px)?$/.test(value.trim())) return undefined;
   const size = Number.parseFloat(value);
   return size > CODE_SIZE_DELTA ? size : undefined;
+}
+
+// Prefix of a terminal color in the colors value; other names are UI colors.
+export const TERMINAL_PREFIX = "term.";
+
+const COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+// withColors returns theme with the colors of the colors value on top:
+// "name=#rrggbb" pairs split by blanks or commas, as in
+// colors="accent=#ff8800 bg=#101010 term.red=#cc0000". Names that the theme
+// does not have and values that are not hex colors are ignored.
+export function withColors<T extends { ui: Record<string, string>; terminal: Record<string, string> }>(theme: T, colors: string | undefined): T {
+  if (!colors) return theme;
+  const ui = { ...theme.ui };
+  const terminal = { ...theme.terminal };
+  for (const pair of colors.split(/[\s,]+/)) {
+    const at = pair.indexOf("=");
+    const name = pair.slice(0, at);
+    const color = pair.slice(at + 1);
+    if (at <= 0 || !COLOR_RE.test(color)) continue;
+    const terminalName = name.startsWith(TERMINAL_PREFIX) ? name.slice(TERMINAL_PREFIX.length) : "";
+    if (terminalName && Object.hasOwn(terminal, terminalName)) terminal[terminalName] = color;
+    else if (Object.hasOwn(ui, name)) ui[name] = color;
+  }
+  return { ...theme, ui, terminal };
 }

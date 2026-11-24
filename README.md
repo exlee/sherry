@@ -283,8 +283,11 @@ A style line above the first cell marker sets the look of one document:
 ```
 
 `theme` names a theme, `font` sets the text font, `mono` the code font and
-`size` the text size in pixels (code is one pixel smaller). Every key is
-optional. A font value is a comma-separated list. The theme of the style
+`size` the text size in pixels (code is one pixel smaller). `colors`
+overrides colors of the theme with `name=#rrggbb` pairs, split by blanks or
+commas: `colors="accent=#ff8800 bg=#101010 term.red=#cc0000"`. Names are the
+theme keys; terminal keys take the `term.` prefix. Unknown names and values
+that are not hex colors are ignored. Every key is optional. A font value is a comma-separated list. The theme of the style
 line wins over the browser choice and `--theme`. In `sherry edit`, the
 theme selector writes the theme into the style line and saves the file. In
 `sherry play`, the browser keeps the choice.
