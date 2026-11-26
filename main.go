@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"axk.sh/sherry/internal/kernel"
+	"axk.sh/sherry/internal/notebook"
 	"axk.sh/sherry/internal/runner"
 	"axk.sh/sherry/internal/server"
 	"axk.sh/sherry/internal/theme"
@@ -498,7 +499,7 @@ func serve(
 	go func() { errc <- httpServer.Serve(listener) }()
 
 	if opts.runAll {
-		k.RunAll(nil)
+		k.RunAll(notebook.SplitTags(os.Getenv(notebook.TagsEnv)))
 	}
 
 	// A tab left open from an earlier run reconnects on its own; open the

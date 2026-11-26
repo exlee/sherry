@@ -585,6 +585,40 @@ func (k *Kernel) RunAll(tags []string) {
 	k.signal()
 }
 
+// SetTags changes the selected tags without a run. A cell that the new tags
+// leave out is hidden: a queued run is dropped and a running one stops. A
+// cell that the new tags bring back is stale until it runs.
+func (k *Kernel) SetTags(tags []string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	old := k.tags
+	k.tags = slices.Clone(tags)
+
+	for index, c := range k.cells {
+		if c.kind() != notebook.KindCell {
+			continue
+		}
+
+		was, now := notebook.Selected(c.view.Tags, old), notebook.Selected(c.view.Tags, k.tags)
+
+		switch {
+		case was && !now && c.run != nil:
+			// The requeued run reaches skip, which hides the cell.
+			c.run.cancelled = true
+			c.run.requeue = true
+			c.run.cancel()
+		case was && !now:
+			delete(k.queue, c)
+			k.hide(c, index, StatusHidden, nil)
+		case !was && now && c.run == nil && !k.queue[c]:
+			k.setStatus(c, StatusStale)
+		}
+	}
+
+	k.signal()
+}
+
 // Stop cancels a queued or running cell.
 func (k *Kernel) Stop(id string) error {
 	k.mu.Lock()

@@ -116,9 +116,15 @@ func Selected(tags, selected []string) bool {
 // Tags returns the tags of the header in order, without blanks and
 // duplicates.
 func (h Header) Tags() []string {
+	return SplitTags(h.Attrs[TagsAttr])
+}
+
+// SplitTags returns the tags in a comma-separated list in order, without
+// blanks and duplicates.
+func SplitTags(list string) []string {
 	tags := []string{}
 
-	for tag := range strings.SplitSeq(h.Attrs[TagsAttr], ",") {
+	for tag := range strings.SplitSeq(list, ",") {
 		tag = strings.TrimSpace(tag)
 		if tag != "" && !slices.Contains(tags, tag) {
 			tags = append(tags, tag)

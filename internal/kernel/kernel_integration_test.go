@@ -631,3 +631,47 @@ func TestRunAllHidesUnselectedTags(t *testing.T) {
 		t.Fatalf("reader printed %q, producer printed %q", got, producer)
 	}
 }
+
+// TestSetTagsHidesWithoutRunning checks that a new tag selection hides the
+// cells that it leaves out without running any cell, and that a cell that the
+// selection brings back is stale until it runs.
+func TestSetTagsHidesWithoutRunning(t *testing.T) {
+	t.Parallel()
+
+	shell, err := runner.DetectBash(t.Context(), "")
+	if err != nil || !shell.Assoc {
+		t.Skipf("bash %q has no associative arrays: %v", shell.Version, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "nb.sh")
+	rec := recorder{events: make(chan kernel.Event, 1024)}
+	k := kernel.New(kernel.Config{Path: path, Shell: shell, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, taggedReaderNotebook)
+
+	t.Cleanup(func() { k.Close() })
+
+	cell := ids(k.Snapshot())
+
+	k.RunAll(nil)
+	rec.waitIdle(t, cell["producer"], cell["reader"])
+
+	k.SetTags([]string{"devops"})
+
+	if runs := rec.waitIdle(t, cell["producer"], cell["reader"]); runs[cell["producer"]] != 0 || runs[cell["reader"]] != 0 {
+		t.Fatalf("runs %v, want none", runs)
+	}
+
+	snap := k.Snapshot()
+	if view := statusOf(snap, cell["producer"]); view.Status != kernel.StatusHidden {
+		t.Fatalf("producer: status %s, want hidden", view.Status)
+	}
+
+	if view := statusOf(snap, cell["reader"]); view.Status != kernel.StatusWaiting {
+		t.Fatalf("reader: status %s, want waiting", view.Status)
+	}
+
+	k.SetTags(nil)
+
+	if view := statusOf(k.Snapshot(), cell["producer"]); view.Status != kernel.StatusStale {
+		t.Fatalf("producer after clear: status %s, want stale", view.Status)
+	}
+}

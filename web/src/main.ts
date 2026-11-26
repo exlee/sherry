@@ -144,6 +144,7 @@ class App implements CellHost {
     window.addEventListener("hashchange", () => {
       this.selected = parseHash(location.hash);
       this.renderFilter();
+      this.sendTags();
     });
     this.connect();
   }
@@ -470,6 +471,8 @@ class App implements CellHost {
     this.file.title = hello.notebook.file;
     document.title = `${name} · sherry`;
     this.showBash(hello.notebook.bash);
+    // An empty selection keeps the tags that the kernel has, from SHERRY_TAGS.
+    if (this.selected.size > 0) this.sendTags();
 
     for (const cell of this.cells) cell.dispose();
     this.values = hello.notebook.values;
@@ -556,6 +559,13 @@ class App implements CellHost {
     if (!this.selected.delete(tag)) this.selected.add(tag);
     history.replaceState(null, "", location.pathname + location.search + formatHash(location.hash, this.selected));
     this.renderFilter();
+    this.sendTags();
+  }
+
+  // sendTags gives the kernel the selected tags, which hide the cells that
+  // the selection leaves out.
+  private sendTags(): void {
+    this.send({ type: "tags", tags: [...this.selected] });
   }
 
   // scheduleOutline rebuilds the outline once per frame.

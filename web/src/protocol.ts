@@ -134,6 +134,7 @@ export type ClientMessage =
   | { type: "save"; cells: { id: string; marker: string; body: string }[] }
   | { type: "run"; cell: string; size?: Size }
   | { type: "runAll"; tags: string[] }
+  | { type: "tags"; tags: string[] }
   | { type: "stop"; cell: string }
   | { type: "widget"; name: string; value: string }
   | { type: "input"; cell: string; data: string }

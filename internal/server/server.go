@@ -62,6 +62,7 @@ const (
 	MsgSave   = "save"
 	MsgRun    = "run"
 	MsgRunAll = "runAll"
+	MsgTags   = "tags"
 	MsgStop   = "stop"
 	MsgWidget = "widget"
 	MsgInput  = "input"
@@ -86,7 +87,7 @@ type ClientMessage struct {
 	Value string             `json:"value,omitempty"`
 	Data  []byte             `json:"data,omitempty"`
 	Size  runner.Size        `json:"size"`
-	// Tags are the tags selected in the tab that sent runAll.
+	// Tags are the tags selected in the tab that sent runAll or tags.
 	Tags []string `json:"tags,omitempty"`
 }
 
@@ -106,6 +107,7 @@ type Kernel interface {
 	Save(cells []kernel.CellInput) error
 	Run(id string, size runner.Size) error
 	RunAll(tags []string)
+	SetTags(tags []string)
 	Stop(id string) error
 	SetWidget(name, value string) error
 	Input(id string, data []byte) error
@@ -361,6 +363,8 @@ func (s *Server) Dispatch(msg ClientMessage) error {
 		err = s.kernel.Run(msg.Cell, msg.Size)
 	case MsgRunAll:
 		s.kernel.RunAll(msg.Tags)
+	case MsgTags:
+		s.kernel.SetTags(msg.Tags)
 	case MsgStop:
 		err = s.kernel.Stop(msg.Cell)
 	case MsgWidget:

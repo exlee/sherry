@@ -28,6 +28,7 @@ func (k *fakeKernel) Save([]kernel.CellInput) error {
 
 func (k *fakeKernel) Run(string, runner.Size) error    { return nil }
 func (k *fakeKernel) RunAll([]string)                  {}
+func (k *fakeKernel) SetTags([]string)                 {}
 func (k *fakeKernel) Stop(string) error                { return nil }
 func (k *fakeKernel) SetWidget(string, string) error   { return nil }
 func (k *fakeKernel) Input(string, []byte) error       { return nil }
@@ -40,7 +41,7 @@ func TestPlayRejectsSaves(t *testing.T) {
 
 	types := []string{
 		server.MsgSave, server.MsgRun, server.MsgRunAll, server.MsgStop,
-		server.MsgWidget, server.MsgInput, server.MsgResize,
+		server.MsgWidget, server.MsgInput, server.MsgResize, server.MsgTags,
 	}
 
 	rapid.Check(t, func(rt *rapid.T) {
