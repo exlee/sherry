@@ -283,3 +283,55 @@ func TestSavedScriptFiltersTags(t *testing.T) {
 		}
 	})
 }
+
+// TestSavedScriptFailsReaderOfSkippedCell checks that a cell that reads the
+// CELL output of a cell that the tags filtered out stops the script with an
+// error that names both cells, and that the reader runs when the producer ran.
+func TestSavedScriptFailsReaderOfSkippedCell(t *testing.T) {
+	t.Parallel()
+
+	const producer, reader = "maker", "taker"
+
+	rapid.Check(t, func(rt *rapid.T) {
+		value := rapid.StringMatching(`[a-z]{1,6}`).Draw(rt, "value")
+		selected := rapid.SampledFrom([]string{"", "test", "devops", "test,devops"}).Draw(rt, "selected")
+
+		cells := []notebook.Cell{
+			{Marker: "### " + producer + ": " + notebook.TagsAttr + "=test\n", Body: "echo -n " + value + "\n"},
+			{Marker: "### " + reader + ": " + notebook.TagsAttr + "=devops\n", Body: "echo \"got ${CELL[" + producer + "]}\"\n"},
+		}
+
+		src, err := notebook.Save(cells)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		var stderr strings.Builder
+
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", src)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		cmd.Stderr = &stderr
+
+		if selected != "" {
+			cmd.Env = append(cmd.Env, notebook.TagsEnv+"="+selected)
+		}
+
+		out, err := cmd.Output()
+
+		if selected == "devops" {
+			if err == nil || strings.Contains(string(out), "got") {
+				rt.Fatalf("reader ran without its producer: %v %q\n%s", err, out, src)
+			}
+
+			if msg := stderr.String(); !strings.Contains(msg, producer) || !strings.Contains(msg, reader) {
+				rt.Fatalf("stderr %q does not name both cells", msg)
+			}
+
+			return
+		}
+
+		if err != nil {
+			rt.Fatalf("bash: %v\n%s\n%s", err, stderr.String(), src)
+		}
+	})
+}

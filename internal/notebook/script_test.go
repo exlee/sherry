@@ -20,6 +20,7 @@ func bodyGen() *rapid.Generator[string] {
 	return rapid.Custom(func(t *rapid.T) string {
 		lines := rapid.SliceOfN(rapid.SampledFrom([]string{
 			"echo hi", "# comment", "", "x=1", "  }", "cat <<EOF\n}\nEOF", "f() {\n  echo f\n}", "# @text NAME default=a",
+			"echo \"${CELL[fetch]}\"",
 		}), 0, 5).Draw(t, "lines")
 
 		return strings.Join(lines, "\n") + rapid.SampledFrom([]string{"", "\n", "\n\n"}).Draw(t, "end")

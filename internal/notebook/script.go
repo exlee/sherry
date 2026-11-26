@@ -66,6 +66,9 @@ const (
 // lastName is $_, which sherry sets to the stdout of the previous cell.
 const lastName = "_"
 
+// checkPrefix starts the line that cellChecks writes.
+const checkPrefix = "[[ ${" + runner.CellVar + "["
+
 // emptyBody keeps a wrapped cell without statements valid bash.
 const emptyBody = ":\n"
 
@@ -216,7 +219,7 @@ func unwrap(body, open string) string {
 }
 
 // extract returns the body inside the code that Save wrote around it. It
-// tries the shortest wrappers first and takes a body only when section
+// tries the longest wrappers first and takes a body only when section
 // writes text again from it, with or without a capture; otherwise text is
 // the body.
 func extract(header Header, text string) string {
@@ -225,7 +228,9 @@ func extract(header Header, text string) string {
 		lines = lines[:len(lines)-1]
 	}
 
-	for total := 0; total <= min(len(lines), maxPrologue+maxEpilogue); total++ {
+	// The text itself always rewrites to itself when the cell has no guard,
+	// so the longest wrapper wins: a captured cell or a check is unwrapped.
+	for total := min(len(lines), maxPrologue+maxEpilogue); total >= 0; total-- {
 		for head := max(0, total-maxEpilogue); head <= min(total, maxPrologue); head++ {
 			tail := total - head
 			if !wrapperEdges(lines, head, tail) {
@@ -252,7 +257,8 @@ func wrapperEdges(lines []string, head, tail int) bool {
 
 	if head > 0 {
 		last := lines[head-1]
-		if !strings.HasSuffix(last, "then\n") && last != "else\n" && last != "{\n" && !strings.HasPrefix(last, "export ") {
+		if !strings.HasSuffix(last, "then\n") && last != "else\n" && last != "{\n" &&
+			!strings.HasPrefix(last, "export ") && !strings.HasPrefix(last, checkPrefix) {
 			return false
 		}
 	}
@@ -277,8 +283,11 @@ func rewrites(header Header, body, text string) (string, bool) {
 
 	for _, candidate := range candidates {
 		for _, capture := range []bool{false, true} {
-			if got, err := section(header, candidate, capture); err == nil && got == text {
-				return candidate, true
+			// Scripts from before the checks have none.
+			for _, checked := range []bool{true, false} {
+				if got, err := section(header, candidate, capture, checked); err == nil && got == text {
+					return candidate, true
+				}
 			}
 		}
 	}
@@ -420,7 +429,7 @@ func written(cell planned, captured map[string]bool) (Cell, error) {
 		return Cell{}, err
 	}
 
-	text, err := section(cell.header, cell.body, cell.header.Name != "" && captured[cell.header.Name])
+	text, err := section(cell.header, cell.body, cell.header.Name != "" && captured[cell.header.Name], true)
 	if err != nil {
 		return Cell{}, err
 	}
@@ -503,7 +512,9 @@ func appendProducer(deps []int, plans []planned, index int, matches func(planned
 // defaults, the if that decides whether the cell runs, and the capture of
 // the stdout into CELL[name] when capture is set. Setup cells get only the
 // defaults, and PTY cells never capture, so their stdout stays a terminal.
-func section(header Header, body string, capture bool) (string, error) {
+// When checked is set, the cell first stops the script when a CELL[name]
+// that it reads is unset, because the cell that sets it did not run.
+func section(header Header, body string, capture, checked bool) (string, error) {
 	body = Canonical(body)
 
 	defaults, defaulted, err := widgetDefaults(body)
@@ -530,6 +541,15 @@ func section(header Header, body string, capture bool) (string, error) {
 		if inner, err = captured(header.Name, inner); err != nil {
 			return "", err
 		}
+	}
+
+	if checked {
+		checks, err := cellChecks(header.Name, body)
+		if err != nil {
+			return "", err
+		}
+
+		inner = checks + inner
 	}
 
 	inner, err = guarded(header.Name, inputs, guard, inner)
@@ -567,6 +587,35 @@ func captured(name, inner string) (string, error) {
 	return stdoutVar + "=$(mktemp)\n{\n" + inner + "} > >(tee \"$" + stdoutVar + "\"); wait \"$!\" 2>/dev/null\n" +
 		runner.CellVar + "[" + key + "]=$(<\"$" + stdoutVar + "\")\n" +
 		"rm -f \"$" + stdoutVar + "\"\n", nil
+}
+
+// cellChecks writes one line per CELL[name] that body reads. The line stops
+// the script with an error when CELL[name] is unset, for example when the
+// tags or the condition of that cell skipped it.
+func cellChecks(name, body string) (string, error) {
+	var out strings.Builder
+
+	for _, ref := range cellRefs(body) {
+		if ref == name {
+			continue
+		}
+
+		key, err := words.Quote(ref)
+		if err != nil {
+			return "", fmt.Errorf("cell %s: %w", name, err)
+		}
+
+		message, err := words.Quote(strings.Join(slices.DeleteFunc(
+			[]string{"sherry: cell", name, "needs the output of cell", ref, "which did not run"},
+			func(word string) bool { return word == "" }), " "))
+		if err != nil {
+			return "", fmt.Errorf("cell %s: %w", name, err)
+		}
+
+		out.WriteString(checkPrefix + key + "]+set} ]] || { echo " + message + " >&2; exit 1; }\n")
+	}
+
+	return out.String(), nil
 }
 
 // guarded wraps inner in an if that reports an unset input on stderr and
