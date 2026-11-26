@@ -498,7 +498,7 @@ func serve(
 	go func() { errc <- httpServer.Serve(listener) }()
 
 	if opts.runAll {
-		k.RunAll()
+		k.RunAll(nil)
 	}
 
 	// A tab left open from an earlier run reconnects on its own; open the

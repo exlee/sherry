@@ -27,7 +27,7 @@ func (k *fakeKernel) Save([]kernel.CellInput) error {
 }
 
 func (k *fakeKernel) Run(string, runner.Size) error    { return nil }
-func (k *fakeKernel) RunAll()                          {}
+func (k *fakeKernel) RunAll([]string)                  {}
 func (k *fakeKernel) Stop(string) error                { return nil }
 func (k *fakeKernel) SetWidget(string, string) error   { return nil }
 func (k *fakeKernel) Input(string, []byte) error       { return nil }

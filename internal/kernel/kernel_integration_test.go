@@ -124,7 +124,7 @@ func TestWidgetChangeCascades(t *testing.T) {
 	k, rec := open(t)
 	cell := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cell["source"], cell["consumer"], cell["independent"])
 
 	if got := logText(k.Snapshot(), cell["consumer"]); !strings.Contains(got, "hi 2") {
@@ -216,7 +216,7 @@ func TestLastOutput(t *testing.T) {
 	k, rec := openSource(t, lastOutputNotebook)
 	cell := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cell["producer"], cell["reader"])
 
 	producer := strings.TrimRight(logText(k.Snapshot(), cell["producer"]), "\n")
@@ -267,7 +267,7 @@ func TestCellMapReader(t *testing.T) {
 
 	cell := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cell["producer"], cell["middle"], cell["reader"])
 
 	check := func() {
@@ -335,7 +335,7 @@ func TestCondFollowsWidget(t *testing.T) {
 	k, rec := openSource(t, audienceNotebook)
 	cell := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cell["ops"], cell["after"])
 
 	snap := k.Snapshot()
@@ -390,7 +390,7 @@ func TestUnsetWidgetWaits(t *testing.T) {
 	k, rec := openSource(t, waitingNotebook)
 	cells := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cells["ask"], cells["show"], cells["free"])
 
 	snap := k.Snapshot()
@@ -432,7 +432,7 @@ func TestUnsetCondHides(t *testing.T) {
 	k, rec := openSource(t, unsetCondNotebook)
 	cells := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cells["gated"])
 
 	if view := statusOf(k.Snapshot(), cells["gated"]); view.Status != kernel.StatusHidden || len(view.Missing) != 0 {
@@ -473,7 +473,7 @@ func TestWidgetExprsFollowCells(t *testing.T) {
 	k, rec := openSource(t, strings.ReplaceAll(exprNotebook, "$FIRST", "alpha"))
 	cells := ids(k.Snapshot())
 
-	k.RunAll()
+	k.RunAll(nil)
 	rec.waitIdle(t, cells["list"], cells["pick"], cells["label"])
 
 	for !strings.Contains(logText(k.Snapshot(), cells["pick"]), "picked alpha") {
@@ -578,5 +578,56 @@ func TestSaveWritesRunOutputs(t *testing.T) {
 
 	if want := notebook.Outputs(shellast.Analyze("PLAIN=1\n")); !slices.Equal(ends["plain"], want) {
 		t.Fatalf("plain outputs %q, want %q", ends["plain"], want)
+	}
+}
+
+const taggedReaderNotebook = `#!/usr/bin/env bash
+# %% cell: producer tags=test
+echo made
+# %% cell: reader tags=devops
+echo "got ${CELL[producer]}"
+`
+
+// TestRunAllHidesUnselectedTags checks that RunAll hides the cells without a
+// selected tag, and that a reader of a hidden cell waits for its CELL entry
+// instead of reading an empty value.
+func TestRunAllHidesUnselectedTags(t *testing.T) {
+	t.Parallel()
+
+	shell, err := runner.DetectBash(t.Context(), "")
+	if err != nil || !shell.Assoc {
+		t.Skipf("bash %q has no associative arrays: %v", shell.Version, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "nb.sh")
+	rec := recorder{events: make(chan kernel.Event, 1024)}
+	k := kernel.New(kernel.Config{Path: path, Shell: shell, Env: []string{"PATH=" + os.Getenv("PATH")}, Emit: rec.emit}, taggedReaderNotebook)
+
+	t.Cleanup(func() { k.Close() })
+
+	cell := ids(k.Snapshot())
+
+	k.RunAll(nil)
+	rec.waitIdle(t, cell["producer"], cell["reader"])
+
+	k.RunAll([]string{"devops"})
+	rec.waitIdle(t, cell["producer"], cell["reader"])
+
+	snap := k.Snapshot()
+	if view := statusOf(snap, cell["producer"]); view.Status != kernel.StatusHidden {
+		t.Fatalf("producer: status %s, want hidden", view.Status)
+	}
+
+	view := statusOf(snap, cell["reader"])
+	if view.Status != kernel.StatusWaiting || len(view.Missing) != 1 || !strings.Contains(view.Missing[0], "producer") {
+		t.Fatalf("reader: status %s, missing %v, want waiting for producer", view.Status, view.Missing)
+	}
+
+	k.RunAll(nil)
+	rec.waitIdle(t, cell["producer"], cell["reader"])
+
+	producer := strings.TrimRight(logText(k.Snapshot(), cell["producer"]), "\n")
+	if got := logText(k.Snapshot(), cell["reader"]); producer == "" || !strings.Contains(got, producer) {
+		t.Fatalf("reader printed %q, producer printed %q", got, producer)
 	}
 }

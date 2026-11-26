@@ -66,7 +66,7 @@ func TestCloseKillsStubbornRun(t *testing.T) {
 	grace := 10 * time.Millisecond
 	k := kernel.New(kernel.Config{Start: startStubborn(proc), CloseGrace: grace}, "# %% cell: a\necho a\n")
 
-	k.RunAll()
+	k.RunAll(nil)
 	<-proc.started
 
 	if !closeWithin(t, k, 100*grace) {
@@ -83,7 +83,7 @@ func TestCloseGivesUp(t *testing.T) {
 	grace := 10 * time.Millisecond
 	k := kernel.New(kernel.Config{Start: startStubborn(proc), CloseGrace: grace}, "# %% cell: a\necho a\n")
 
-	k.RunAll()
+	k.RunAll(nil)
 	<-proc.started
 
 	if closeWithin(t, k, 100*grace) {

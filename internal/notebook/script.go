@@ -325,8 +325,8 @@ func Outputs(analysis shellast.Analysis) []string {
 	return slices.Compact(names)
 }
 
-// cellRefs returns the names in the CELL[name] reads of body.
-func cellRefs(body string) []string {
+// CellRefs returns the names in the CELL[name] reads of body, in order.
+func CellRefs(body string) []string {
 	var names []string
 
 	for _, match := range cellRefRe.FindAllStringSubmatch(body, -1) {
@@ -413,7 +413,7 @@ func plan(cell Cell, runs map[int][]string, index int) planned {
 
 	return planned{
 		cell: cell, header: header, parsed: true, body: body,
-		inputs: Inputs(analysis), outputs: outputs, refs: cellRefs(body),
+		inputs: Inputs(analysis), outputs: outputs, refs: CellRefs(body),
 	}
 }
 
@@ -595,7 +595,7 @@ func captured(name, inner string) (string, error) {
 func cellChecks(name, body string) (string, error) {
 	var out strings.Builder
 
-	for _, ref := range cellRefs(body) {
+	for _, ref := range CellRefs(body) {
 		if ref == name {
 			continue
 		}

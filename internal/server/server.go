@@ -86,6 +86,8 @@ type ClientMessage struct {
 	Value string             `json:"value,omitempty"`
 	Data  []byte             `json:"data,omitempty"`
 	Size  runner.Size        `json:"size"`
+	// Tags are the tags selected in the tab that sent runAll.
+	Tags []string `json:"tags,omitempty"`
 }
 
 // Hello is the first message to a new tab.
@@ -103,7 +105,7 @@ type Kernel interface {
 	SnapshotAnd(fn func()) kernel.Snapshot
 	Save(cells []kernel.CellInput) error
 	Run(id string, size runner.Size) error
-	RunAll()
+	RunAll(tags []string)
 	Stop(id string) error
 	SetWidget(name, value string) error
 	Input(id string, data []byte) error
@@ -358,7 +360,7 @@ func (s *Server) Dispatch(msg ClientMessage) error {
 	case MsgRun:
 		err = s.kernel.Run(msg.Cell, msg.Size)
 	case MsgRunAll:
-		s.kernel.RunAll()
+		s.kernel.RunAll(msg.Tags)
 	case MsgStop:
 		err = s.kernel.Stop(msg.Cell)
 	case MsgWidget:

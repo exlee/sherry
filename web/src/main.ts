@@ -122,7 +122,7 @@ class App implements CellHost {
       // Play mode shows only output: run the cells that have none yet.
       if (this.play) for (const c of playRuns(this.cells, (cell) => cell.view.status)) this.run(c);
     });
-    document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll" }));
+    document.getElementById("run-all")?.addEventListener("click", () => this.send({ type: "runAll", tags: [...this.selected] }));
     document.getElementById("add")?.addEventListener("click", () => this.addAfter(this.cells[this.cells.length - 1]));
     this.themeSelect.addEventListener("change", () => this.chooseTheme(this.themeSelect.value));
     // Capture phase: shortcuts win over the editor and the terminal.

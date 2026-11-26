@@ -329,6 +329,9 @@ type Kernel struct {
 	queue  map[*cell]bool
 	nextID int
 
+	// tags are the tags that the last RunAll selected.
+	tags []string
+
 	// invalid maps widget names to the message of a rejected value.
 	invalid map[string]string
 	// checks counts the validate runs per widget; only the latest applies.
@@ -562,10 +565,14 @@ func (k *Kernel) Run(id string, size runner.Size) error {
 	return nil
 }
 
-// RunAll queues every runnable plain cell.
-func (k *Kernel) RunAll() {
+// RunAll queues every runnable plain cell. tags are the selected tags: from
+// now on a cell without a selected tag is hidden, as SHERRY_TAGS does in the
+// saved script. No tags select every cell.
+func (k *Kernel) RunAll(tags []string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+
+	k.tags = slices.Clone(tags)
 
 	for _, c := range k.cells {
 		if c.kind() == notebook.KindCell && c.runnable() {
@@ -1191,8 +1198,14 @@ func (k *Kernel) runNext() bool {
 
 	delete(k.queue, c)
 
-	ctx, cancel := context.WithCancel(k.ctx)
 	spec := k.spec(c, runner.Size{})
+	if k.skip(c, spec) {
+		k.mu.Unlock()
+
+		return true
+	}
+
+	ctx, cancel := context.WithCancel(k.ctx)
 	run := &activeRun{cancel: cancel, expand: spec.Expand}
 	c.run = run
 
@@ -1220,6 +1233,39 @@ func (k *Kernel) runNext() bool {
 
 	cancel()
 	k.finish(c, run, result)
+
+	return true
+}
+
+// skip hides c without a run when the selected tags leave c out, or when a
+// CELL[name] that c reads has no entry in spec, for example because the
+// tags hid that cell. It reports whether c was hidden.
+func (k *Kernel) skip(c *cell, spec runner.Spec) bool {
+	index := slices.Index(k.cells, c)
+
+	if !notebook.Selected(c.view.Tags, k.tags) {
+		k.hide(c, index, StatusHidden, nil)
+
+		return true
+	}
+
+	if !k.cfg.Shell.Assoc {
+		return false
+	}
+
+	var missing []string
+
+	for _, name := range notebook.CellRefs(c.view.Body) {
+		if _, ok := spec.Cells[name]; !ok && name != c.name() {
+			missing = append(missing, CellKey.Name+"["+name+"]")
+		}
+	}
+
+	if len(missing) == 0 {
+		return false
+	}
+
+	k.hide(c, index, StatusWaiting, missing)
 
 	return true
 }

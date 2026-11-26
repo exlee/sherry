@@ -104,6 +104,15 @@ type Header struct {
 	Cond string `json:"cond,omitempty"`
 }
 
+// Selected reports whether a cell with tags runs when selected are the
+// selected tags: no selection and no tags select every cell, otherwise the
+// cell needs one selected tag.
+func Selected(tags, selected []string) bool {
+	return len(selected) == 0 || len(tags) == 0 || slices.ContainsFunc(tags, func(tag string) bool {
+		return slices.Contains(selected, tag)
+	})
+}
+
 // Tags returns the tags of the header in order, without blanks and
 // duplicates.
 func (h Header) Tags() []string {
