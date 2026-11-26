@@ -8,6 +8,8 @@
 //   global:  anywhere on the page
 //   cell:    focus is inside a cell (editor, widget, marker or the cell itself)
 //   command: command mode, the cell itself has focus (Escape in the editor)
+import { t } from "./i18n.ts";
+
 export type Scope = "global" | "cell" | "command";
 
 export type Action =
@@ -44,47 +46,47 @@ export interface Shortcut {
 
 export function shortcuts(): Shortcut[] {
   return [
-    { action: "run", scope: "cell", keys: ["Mod-Enter"], label: "Run" },
-    { action: "runAndNext", scope: "cell", keys: ["Shift-Enter"], label: "Run and go to next cell (new cell at the end)" },
-    { action: "runAndNewAbove", scope: "cell", keys: ["Mod-Shift-Enter"], label: "Run and new cell above" },
-    { action: "focusUp", scope: "cell", keys: ["Mod-Shift-k"], label: "Go to previous cell" },
-    { action: "focusDown", scope: "cell", keys: ["Mod-Shift-j"], label: "Go to next cell" },
-    { action: "moveUp", scope: "cell", keys: ["Mod-Shift-9"], label: "Move cell up" },
-    { action: "moveDown", scope: "cell", keys: ["Mod-Shift-0"], label: "Move cell down" },
-    { action: "createAbove", scope: "cell", keys: ["Mod-Shift-o"], label: "New cell above" },
-    { action: "createBelow", scope: "cell", keys: ["Mod-Shift-p"], label: "New cell below" },
-    { action: "sendToTop", scope: "cell", keys: ["Mod-Shift-1"], label: "Send cell to top" },
-    { action: "sendToBottom", scope: "cell", keys: ["Mod-Shift-2"], label: "Send cell to bottom" },
-    { action: "delete", scope: "cell", keys: ["Shift-Backspace"], label: "Delete cell (editor: only when empty)" },
-    { action: "split", scope: "cell", keys: ["Mod-Shift-'"], label: "Split cell at cursor" },
-    { action: "edit", scope: "command", keys: ["Enter"], label: "Edit cell" },
-    { action: "createAbove", scope: "command", keys: ["a"], label: "New cell above" },
-    { action: "createBelow", scope: "command", keys: ["b"], label: "New cell below" },
-    { action: "copy", scope: "command", keys: ["c"], label: "Copy cell" },
-    { action: "cut", scope: "command", keys: ["x"], label: "Cut cell" },
-    { action: "paste", scope: "command", keys: ["v"], label: "Paste cell below" },
-    { action: "focusUp", scope: "command", keys: ["ArrowUp", "k"], label: "Select previous cell" },
-    { action: "focusDown", scope: "command", keys: ["ArrowDown", "j"], label: "Select next cell" },
-    { action: "save", scope: "global", keys: ["Mod-s"], label: "Save file" },
-    { action: "runStale", scope: "global", keys: ["Mod-Shift-r"], label: "Run all stale cells" },
-    { action: "interrupt", scope: "global", keys: ["Mod-i"], label: "Stop (interrupt) execution" },
-    { action: "focusTop", scope: "global", keys: ["Mod-Shift-f"], label: "Focus top" },
-    { action: "focusBottom", scope: "global", keys: ["Mod-Shift-g"], label: "Focus bottom" },
-    { action: "help", scope: "global", keys: ["Mod-Shift-h"], label: "Show keyboard shortcuts" },
+    { action: "run", scope: "cell", keys: ["Mod-Enter"], label: t("shortcut.run") },
+    { action: "runAndNext", scope: "cell", keys: ["Shift-Enter"], label: t("shortcut.runAndNext") },
+    { action: "runAndNewAbove", scope: "cell", keys: ["Mod-Shift-Enter"], label: t("shortcut.runAndNewAbove") },
+    { action: "focusUp", scope: "cell", keys: ["Mod-Shift-k"], label: t("shortcut.focusUp") },
+    { action: "focusDown", scope: "cell", keys: ["Mod-Shift-j"], label: t("shortcut.focusDown") },
+    { action: "moveUp", scope: "cell", keys: ["Mod-Shift-9"], label: t("shortcut.moveUp") },
+    { action: "moveDown", scope: "cell", keys: ["Mod-Shift-0"], label: t("shortcut.moveDown") },
+    { action: "createAbove", scope: "cell", keys: ["Mod-Shift-o"], label: t("shortcut.createAbove") },
+    { action: "createBelow", scope: "cell", keys: ["Mod-Shift-p"], label: t("shortcut.createBelow") },
+    { action: "sendToTop", scope: "cell", keys: ["Mod-Shift-1"], label: t("shortcut.sendToTop") },
+    { action: "sendToBottom", scope: "cell", keys: ["Mod-Shift-2"], label: t("shortcut.sendToBottom") },
+    { action: "delete", scope: "cell", keys: ["Shift-Backspace"], label: t("shortcut.delete") },
+    { action: "split", scope: "cell", keys: ["Mod-Shift-'"], label: t("shortcut.split") },
+    { action: "edit", scope: "command", keys: ["Enter"], label: t("shortcut.edit") },
+    { action: "createAbove", scope: "command", keys: ["a"], label: t("shortcut.createAbove") },
+    { action: "createBelow", scope: "command", keys: ["b"], label: t("shortcut.createBelow") },
+    { action: "copy", scope: "command", keys: ["c"], label: t("shortcut.copy") },
+    { action: "cut", scope: "command", keys: ["x"], label: t("shortcut.cut") },
+    { action: "paste", scope: "command", keys: ["v"], label: t("shortcut.paste") },
+    { action: "focusUp", scope: "command", keys: ["ArrowUp", "k"], label: t("shortcut.selectUp") },
+    { action: "focusDown", scope: "command", keys: ["ArrowDown", "j"], label: t("shortcut.selectDown") },
+    { action: "save", scope: "global", keys: ["Mod-s"], label: t("shortcut.save") },
+    { action: "runStale", scope: "global", keys: ["Mod-Shift-r"], label: t("shortcut.runStale") },
+    { action: "interrupt", scope: "global", keys: ["Mod-i"], label: t("shortcut.interrupt") },
+    { action: "focusTop", scope: "global", keys: ["Mod-Shift-f"], label: t("shortcut.focusTop") },
+    { action: "focusBottom", scope: "global", keys: ["Mod-Shift-g"], label: t("shortcut.focusBottom") },
+    { action: "help", scope: "global", keys: ["Mod-Shift-h"], label: t("shortcut.help") },
   ];
 }
 
 // Editor shortcuts that CodeMirror handles. Listed for the help dialog only.
 export function editorShortcuts(): { keys: string[]; label: string }[] {
   return [
-    { keys: ["Mod-/"], label: "Toggle comment" },
-    { keys: ["Mod-f"], label: "Find and replace" },
-    { keys: ["Mod-d"], label: "Add selection to next match" },
-    { keys: ["Mod-z"], label: "Undo" },
-    { keys: ["Mod-Shift-z"], label: "Redo" },
-    { keys: ["Alt-Shift-ArrowUp"], label: "Copy line(s) up" },
-    { keys: ["Alt-Shift-ArrowDown"], label: "Copy line(s) down" },
-    { keys: ["Escape"], label: "Command mode" },
+    { keys: ["Mod-/"], label: t("editor.toggleComment") },
+    { keys: ["Mod-f"], label: t("editor.find") },
+    { keys: ["Mod-d"], label: t("editor.nextMatch") },
+    { keys: ["Mod-z"], label: t("editor.undo") },
+    { keys: ["Mod-Shift-z"], label: t("editor.redo") },
+    { keys: ["Alt-Shift-ArrowUp"], label: t("editor.copyLineUp") },
+    { keys: ["Alt-Shift-ArrowDown"], label: t("editor.copyLineDown") },
+    { keys: ["Escape"], label: t("editor.commandMode") },
   ];
 }
 

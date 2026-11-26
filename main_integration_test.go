@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"axk.sh/sherry/internal/i18n"
 	"axk.sh/sherry/internal/kernel"
 )
 
@@ -86,7 +87,7 @@ func TestCtrlCStopsStubbornCell(t *testing.T) {
 		t.Fatalf("sherry did not stop after Ctrl-C\n%s", stderr.String())
 	}
 
-	if !strings.Contains(stderr.String(), stoppingMessage) {
+	if !strings.Contains(stderr.String(), i18n.T(i18n.Stopping)) {
 		t.Fatalf("stderr %q has no stopping message", stderr.String())
 	}
 

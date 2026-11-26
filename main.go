@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"axk.sh/sherry/internal/i18n"
 	"axk.sh/sherry/internal/kernel"
 	"axk.sh/sherry/internal/notebook"
 	"axk.sh/sherry/internal/runner"
@@ -39,20 +40,6 @@ import (
 
 // emptyNotebook is the content of a notebook that `sherry edit` creates.
 const emptyNotebook = "#!/usr/bin/env bash\n\n### main:\n"
-
-const usage = `usage:
-  sherry edit [flags] FILE.sh   open FILE.sh in the browser editor; a missing FILE is created empty
-  sherry play [flags] FILE.sh   open FILE.sh read-only: code hidden, widgets and outputs shown
-  sherry tutorial               list the tutorial topics
-  sherry tutorial TOPIC [flags] [-out FILE]
-                                open a copy of a tutorial notebook (in a temporary directory without -out)
-  sherry ui form [action=get|post] target=URL [mode=tab|fetch] [submit=LABEL] [title=T] NAME=VALUE...
-  sherry ui link URL [LABEL]
-  sherry ui html [HTML]         HTML from the arguments or standard input
-  sherry render MODE [TEXT...]  render standard input, or TEXT without input, as text, markdown, html, json or csv
-  sherry themes                 list the color themes
-  sherry version
-`
 
 // newFileMode is the mode of a notebook that `sherry edit` creates.
 const newFileMode = 0o600
@@ -70,9 +57,9 @@ const ReuseWait = 1500 * time.Millisecond
 // ShutdownGrace bounds the HTTP shutdown.
 const ShutdownGrace = 3 * time.Second
 
-var errUsage = errors.New("bad usage")
+var errUsage = errors.New(i18n.T(i18n.BadUsage))
 
-var errStuck = errors.New("cells did not stop")
+var errStuck = errors.New(i18n.T(i18n.CellsStuck))
 
 // AbandonGrace is how long sherry waits for a tab to come back after the
 // last tab closed, so that a page reload does not stop it.
@@ -82,19 +69,13 @@ const AbandonGrace = 3 * time.Second
 // made outside the editor.
 const WatchInterval = 300 * time.Millisecond
 
-// abandonedMessage is printed when the last tab closed.
-const abandonedMessage = "sherry: last tab closed; stopping"
-
-// stoppingMessage is printed on the first Ctrl-C.
-const stoppingMessage = "sherry: stopping; press Ctrl-C again to quit at once"
-
 // goroutineDumpDetail selects the panic-style dump of every goroutine.
 const goroutineDumpDetail = 2
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		if errors.Is(err, errUsage) || errors.Is(err, flag.ErrHelp) {
-			_, _ = fmt.Fprint(os.Stderr, usage)
+			_, _ = fmt.Fprint(os.Stderr, i18n.T(i18n.Usage))
 		}
 
 		if !errors.Is(err, flag.ErrHelp) {
@@ -133,12 +114,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 
 		return nil
 	case "help", "-h", "--help":
-		_, _ = fmt.Fprint(stdout, usage)
+		_, _ = fmt.Fprint(stdout, i18n.T(i18n.Usage))
 
 		return nil
 	}
 
-	return fmt.Errorf("%w: unknown command %q", errUsage, args[0])
+	return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.UnknownCommand, args[0]))
 }
 
 func version() string {
@@ -151,7 +132,7 @@ func version() string {
 
 func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: ui needs an element kind", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.UINeedsKind))
 	}
 
 	var body string
@@ -186,7 +167,7 @@ func ui(args []string, stdin io.Reader, stdout io.Writer) error {
 // a terminal, between `%% output:` lines for the mode.
 func render(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: render needs a MODE", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.RenderNeedsMode))
 	}
 
 	content, err := readInput(stdin)
@@ -248,14 +229,14 @@ func parseEditFlags(command string, args []string, tutorial, run bool, stderr io
 
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&opts.addr, "addr", defaultAddr, "listen address; the default tries a port derived from FILE first")
-	flags.StringVar(&opts.theme, "theme", theme.Default, "color theme (see `sherry themes`)")
-	flags.StringVar(&opts.bash, "bash", "bash", "bash executable")
-	flags.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
-	flags.BoolVar(&opts.runAll, "run", run, "run every cell on start")
+	flags.StringVar(&opts.addr, "addr", defaultAddr, i18n.T(i18n.FlagAddr))
+	flags.StringVar(&opts.theme, "theme", theme.Default, i18n.T(i18n.FlagTheme))
+	flags.StringVar(&opts.bash, "bash", "bash", i18n.T(i18n.FlagBash))
+	flags.BoolVar(&opts.noOpen, "no-open", false, i18n.T(i18n.FlagNoOpen))
+	flags.BoolVar(&opts.runAll, "run", run, i18n.T(i18n.FlagRun))
 
 	if tutorial {
-		flags.StringVar(&opts.out, "out", "", "write the tutorial to `FILE` instead of a temporary directory")
+		flags.StringVar(&opts.out, "out", "", i18n.T(i18n.FlagOut))
 	}
 
 	if err := flags.Parse(args); err != nil {
@@ -272,7 +253,7 @@ func edit(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if len(rest) != 1 {
-		return fmt.Errorf("%w: edit needs one FILE", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.EditNeedsFile))
 	}
 
 	path, err := filepath.Abs(rest[0])
@@ -296,7 +277,7 @@ func play(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if len(rest) != 1 {
-		return fmt.Errorf("%w: play needs one FILE", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.PlayNeedsFile))
 	}
 
 	path, err := filepath.Abs(rest[0])
@@ -325,7 +306,7 @@ func tutorialCommand(args []string, stdout, stderr io.Writer) error {
 
 	topic, err := tutorial.Find(args[0])
 	if err != nil {
-		return fmt.Errorf("%w: %w (see `sherry tutorial`)", errUsage, err)
+		return fmt.Errorf("%w: %w (%s)", errUsage, err, i18n.T(i18n.SeeTutorial))
 	}
 
 	opts, rest, err := parseEditFlags("tutorial", args[1:], true, true, stderr)
@@ -334,7 +315,7 @@ func tutorialCommand(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if len(rest) > 0 {
-		return fmt.Errorf("%w: unexpected %q", errUsage, rest)
+		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.Unexpected, rest))
 	}
 
 	path, err := tutorialPath(topic.Name, opts.out)
@@ -354,7 +335,7 @@ func tutorialCommand(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("tutorial: %w", err)
 	}
 
-	_, _ = fmt.Fprintln(stdout, "sherry: tutorial copied to", path)
+	_, _ = fmt.Fprintln(stdout, i18n.T(i18n.TutorialCopied, path))
 
 	return openEditor(path, topic.Source, opts, stdout, stderr)
 }
@@ -380,7 +361,7 @@ func tutorialPath(name, out string) (string, error) {
 func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) error {
 	themes, themeErrs := theme.Load(theme.UserDir())
 	for _, err := range themeErrs {
-		_, _ = fmt.Fprintln(stderr, "sherry: theme:", err)
+		_, _ = fmt.Fprintln(stderr, i18n.T(i18n.ThemeError, err))
 	}
 
 	if _, err := theme.Find(themes, opts.theme); err != nil {
@@ -407,7 +388,7 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 		case <-signals:
 			signal.Stop(signals)
 
-			_, _ = fmt.Fprintln(stderr, stoppingMessage)
+			_, _ = fmt.Fprintln(stderr, i18n.T(i18n.Stopping))
 
 			stop()
 		case <-ctx.Done():
@@ -422,7 +403,7 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 	hub := server.NewHub()
 
 	go hub.StopWhenAbandoned(ctx, AbandonGrace, time.After, func() {
-		_, _ = fmt.Fprintln(stderr, abandonedMessage)
+		_, _ = fmt.Fprintln(stderr, i18n.T(i18n.Abandoned))
 
 		stop()
 	})
@@ -469,7 +450,7 @@ func stuck(stderr io.Writer) error {
 	_ = pprof.Lookup("goroutine").WriteTo(file, goroutineDumpDetail)
 	_ = file.Close()
 
-	_, _ = fmt.Fprintln(stderr, "sherry: goroutine dump in", file.Name())
+	_, _ = fmt.Fprintln(stderr, i18n.T(i18n.GoroutineDump, file.Name()))
 
 	return errStuck
 }
@@ -485,12 +466,12 @@ func serve(
 
 	url := fmt.Sprintf("http://%s/?%s=%s", listener.Addr(), server.TokenParam, srv.Token())
 
-	verb := "editing"
+	serving := i18n.EditingAt
 	if opts.play {
-		verb = "playing"
+		serving = i18n.PlayingAt
 	}
 
-	_, _ = fmt.Fprintln(stdout, "sherry:", verb, "at", url)
+	_, _ = fmt.Fprintln(stdout, i18n.T(serving, url))
 
 	httpServer := &http.Server{Handler: srv, ReadHeaderTimeout: ReadHeaderTimeout}
 

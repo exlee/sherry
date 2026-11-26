@@ -8,6 +8,7 @@ import { copyButton, linesText } from "./copy.ts";
 import { renderElement } from "./elements.ts";
 import { isMode, ModeSplitter, step, TEXT_STATE, type Mode } from "./modes.ts";
 import type { Size, Stream, Theme, UIElement } from "./protocol.ts";
+import { t } from "./i18n.ts";
 
 // MAX_LINES bounds the rendered lines of one cell output.
 const MAX_LINES = 5000;
@@ -74,7 +75,7 @@ export class TextOutput {
     for (const event of this.modes.feed(text)) {
       const next = step(this.state, event);
       this.state = next.state;
-      if (event.kind === "mode" && !isMode(event.mode)) this.note(`unknown output mode ${event.mode}`, "note-error");
+      if (event.kind === "mode" && !isMode(event.mode)) this.note(t("output.unknownMode", { mode: event.mode }), "note-error");
       if (next.changed) this.startBlock(next.state.mode);
       else this.writeOut(parser, event.kind === "text" ? event.text : event.kind === "end" ? event.line : "");
     }

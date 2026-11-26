@@ -10,32 +10,32 @@
     <header class="top">
       <span class="brand">sherry</span>
       <span id="file"></span>
-      <span id="tag-filter" role="group" aria-label="Show cells by tag" hidden></span>
+      <span id="tag-filter" role="group" aria-label="Show cells by tag" data-i18n-aria-label="header.tagFilter" hidden></span>
       <span class="spacer"></span>
-      <button id="outline-toggle" class="btn" type="button" title="Show or hide the outline" aria-controls="outline">Outline</button>
-      <button id="mode" class="btn" type="button" title="Switch between editing and playing">Play</button>
-      <button id="run-all" class="btn primary" type="button" title="Run every cell">Run all</button>
-      <select id="theme" title="Theme"></select>
-      <button id="shortcuts" class="btn" type="button" title="Keyboard shortcuts">?</button>
+      <button id="outline-toggle" class="btn" type="button" title="Show or hide the outline" data-i18n-title="header.outlineTitle" data-i18n="header.outline" aria-controls="outline">Outline</button>
+      <button id="mode" class="btn" type="button" title="Switch between editing and playing" data-i18n-title="header.modeTitle">Play</button>
+      <button id="run-all" class="btn primary" type="button" title="Run every cell" data-i18n-title="header.runAllTitle" data-i18n="header.runAll">Run all</button>
+      <select id="theme" title="Theme" data-i18n-title="header.theme"></select>
+      <button id="shortcuts" class="btn" type="button" title="Keyboard shortcuts" data-i18n-title="header.shortcuts">?</button>
       <span class="settings">
-        <button id="settings" class="btn" type="button" title="Settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu">⚙</button>
+        <button id="settings" class="btn" type="button" title="Settings" data-i18n-title="header.settings" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu">⚙</button>
         <div id="settings-menu" class="settings-menu" hidden>
-          <label title="Show the variables and functions that each cell reads and sets"><input id="debug" type="checkbox" /> Debug</label>
-          <label title="Show cells whose condition failed or has not run"><input id="show-hidden" type="checkbox" /> Show hidden</label>
+          <label title="Show the variables and functions that each cell reads and sets" data-i18n-title="settings.debugTitle"><input id="debug" type="checkbox" /> <span data-i18n="settings.debug">Debug</span></label>
+          <label title="Show cells whose condition failed or has not run" data-i18n-title="settings.showHiddenTitle"><input id="show-hidden" type="checkbox" /> <span data-i18n="settings.showHidden">Show hidden</span></label>
         </div>
       </span>
-      <span id="conn" title="connecting"></span>
+      <span id="conn" title="connecting" data-i18n-title="conn.connecting"></span>
     </header>
     <div class="layout">
-      <nav id="outline" aria-label="Notebook outline"></nav>
+      <nav id="outline" aria-label="Notebook outline" data-i18n-aria-label="outline.label"></nav>
       <main>
         <div id="cells"></div>
-        <footer class="add"><button id="add" class="btn" type="button">+ Add cell</button></footer>
+        <footer class="add"><button id="add" class="btn" type="button" data-i18n="cells.add">+ Add cell</button></footer>
       </main>
     </div>
     <div id="error" hidden></div>
-    <div id="offline" role="status" hidden>Sherry stopped. Run sherry on this file again, and this page reconnects.</div>
-    <span id="bash-warning" role="img" aria-label="bash warning" hidden>⚠</span>
+    <div id="offline" role="status" data-i18n="offline" hidden>Sherry stopped. Run sherry on this file again, and this page reconnects.</div>
+    <span id="bash-warning" role="img" aria-label="bash warning" data-i18n-aria-label="bash.label" hidden>⚠</span>
     <dialog id="help" class="help"></dialog>
     <script src="app.js"></script>
   </body>

@@ -7,6 +7,7 @@ import { display, editorShortcuts, find, isMac, shortcuts, type Action, type Sco
 import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 import { shortName } from "./names.ts";
 import { playRuns } from "./status.ts";
+import { LOCALES, locale, pickLocale, setLocale, t, translateDocument } from "./i18n.ts";
 import { allTags, formatHash, parseHash, shown } from "./tags.ts";
 import { CODE_SIZE_DELTA, fontSize, fontStack, parseStyle, withColors, withStyle, type DocStyle } from "./docstyle.ts";
 import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
@@ -371,11 +372,11 @@ class App implements CellHost {
     const all = shortcuts();
     const of = (scope: Scope) => all.filter((s) => s.scope === scope).map((s) => row(s.keys, s.label));
     this.help.replaceChildren(
-      Object.assign(document.createElement("h2"), { textContent: "Keyboard shortcuts" }),
-      ...section("Anywhere", of("global")),
-      ...section("In a cell", of("cell")),
-      ...section("Editor", editorShortcuts().map((s) => row(s.keys, s.label))),
-      ...section("Command mode (Esc in the editor)", of("command")),
+      Object.assign(document.createElement("h2"), { textContent: t("header.shortcuts") }),
+      ...section(t("help.global"), of("global")),
+      ...section(t("help.cell"), of("cell")),
+      ...section(t("help.editor"), editorShortcuts().map((s) => row(s.keys, s.label))),
+      ...section(t("help.command"), of("command")),
     );
     this.help.showModal();
   }
@@ -409,13 +410,13 @@ class App implements CellHost {
     socket.addEventListener("open", () => {
       this.reconnectDelay = RECONNECT_MIN;
       this.conn.dataset.state = "open";
-      this.conn.title = "connected";
+      this.conn.title = t("conn.open");
       this.offline.hidden = true;
     });
     socket.addEventListener("message", (message) => this.receive(JSON.parse(String(message.data)) as Hello | KernelEvent));
     socket.addEventListener("close", () => {
       this.conn.dataset.state = "closed";
-      this.conn.title = "disconnected, reconnecting";
+      this.conn.title = t("conn.closed");
       this.offline.hidden = false;
       window.setTimeout(() => this.connect(), this.reconnectDelay);
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX);
@@ -450,7 +451,7 @@ class App implements CellHost {
         for (const cell of this.cells) cell.values(this.values);
         break;
       case "error":
-        if (!message.cell) this.showError(message.error ?? "error");
+        if (!message.cell) this.showError(message.error ?? t("error.generic"));
         else this.find(message.cell)?.event(message);
         break;
       default:
@@ -469,7 +470,7 @@ class App implements CellHost {
     const name = hello.notebook.file.split("/").pop() ?? hello.notebook.file;
     this.file.textContent = name;
     this.file.title = hello.notebook.file;
-    document.title = `${name} · sherry`;
+    document.title = t("app.documentTitle", { file: name });
     this.showBash(hello.notebook.bash);
     // An empty selection keeps the tags that the kernel has, from SHERRY_TAGS.
     if (this.selected.size > 0) this.sendTags();
@@ -499,7 +500,7 @@ class App implements CellHost {
     if (play) this.flushSave();
     this.play = play;
     document.documentElement.dataset.mode = play ? "play" : "edit";
-    this.modeButton.textContent = play ? "Edit" : "Play";
+    this.modeButton.textContent = t(play ? "header.edit" : "header.play");
     for (const cell of this.cells) cell.setPlay(play);
   }
 
@@ -547,7 +548,7 @@ class App implements CellHost {
       ...tags.map((tag) => {
         const node = Object.assign(document.createElement("button"), { type: "button", className: "btn tag-toggle", textContent: tag });
         node.setAttribute("aria-pressed", String(this.selected.has(tag)));
-        node.title = `Show only the cells tagged ${tag}`;
+        node.title = t("tags.only", { tag });
         node.addEventListener("click", () => this.toggleTag(tag));
         return node;
       }),
@@ -686,6 +687,10 @@ class App implements CellHost {
   }
 }
 
+// The browser picks the language; the page starts in English.
+setLocale(pickLocale(navigator.languages, Object.keys(LOCALES)));
+document.documentElement.lang = locale();
+translateDocument(document);
 new App().start();
 
 // settingToggle binds a gear menu checkbox to an attribute on the root

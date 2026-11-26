@@ -318,3 +318,15 @@ task e2e          # headless Chrome over CDP, saves e2e/out/*.png
 task lint         # golangci-lint (all linters), nilaway, govulncheck
 task check        # all of the above
 ```
+
+## Languages
+
+The editor picks its language from the browser (`navigator.languages`). The
+command line and the server messages pick theirs from `LANGUAGE`, `LC_ALL`,
+`LC_MESSAGES` and `LANG`, as gettext does. English is the only language so
+far. A message that a language leaves out shows in English.
+
+To add a language, add a catalog: `web/src/i18n.ts` (an object in `LOCALES`)
+for the editor and `internal/i18n/locales/TAG.json` for the command line. The
+tests check that every key exists in English and keeps the placeholders of
+the English message.

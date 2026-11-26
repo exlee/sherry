@@ -4,6 +4,7 @@
 // pure helpers carry the logic; Outline only renders.
 
 import { isStyleLine } from "./docstyle.ts";
+import { t } from "./i18n.ts";
 
 export interface Heading {
   level: number; // 1..6
@@ -59,7 +60,7 @@ export class Outline {
     this.jump = jump;
     const label = document.createElement("div");
     label.className = "outline-label";
-    label.textContent = "Outline";
+    label.textContent = t("header.outline");
     this.root.append(label, this.list);
   }
 

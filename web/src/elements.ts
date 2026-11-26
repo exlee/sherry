@@ -1,6 +1,7 @@
 // Rendering of the UI elements that `sherry ui` emits.
 
 import type { UIElement } from "./protocol.ts";
+import { t } from "./i18n.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -28,7 +29,7 @@ export function renderElement(element: UIElement): HTMLElement {
       return frame;
     }
   }
-  return el("div", "ui-error", `unknown ui element ${String((element as UIElement).kind)}`);
+  return el("div", "ui-error", t("ui.unknown", { kind: String((element as UIElement).kind) }));
 }
 
 function renderForm(element: UIElement): HTMLElement {
@@ -55,7 +56,7 @@ function renderForm(element: UIElement): HTMLElement {
     form.append(label);
   }
 
-  const submit = el("button", "btn primary", attrs.submit || "Send");
+  const submit = el("button", "btn primary", attrs.submit || t("form.send"));
   submit.type = "submit";
   form.append(submit);
   box.append(form);
@@ -90,7 +91,7 @@ async function sendFetch(form: HTMLFormElement, result: HTMLElement): Promise<vo
     const text = await response.text();
     result.textContent = `${response.status} ${response.statusText}\n\n${text}`;
   } catch (error) {
-    result.textContent = `request failed: ${String(error)}\nThe target must allow CORS for mode=fetch; mode=tab has no such limit.`;
+    result.textContent = t("form.failed", { error: String(error) });
   }
 }
 

@@ -1,4 +1,5 @@
 import type { BashInfo } from "./protocol.ts";
+import { t } from "./i18n.ts";
 
 // CELL_REF is how a cell reads the stdout of an earlier cell.
 export const CELL_REF = "${CELL[name]}";
@@ -7,6 +8,5 @@ export const CELL_REF = "${CELL[name]}";
 // "" when the bash has them.
 export function bashWarning(bash: BashInfo | undefined): string {
   if (bash?.assoc) return "";
-  const which = bash?.version ? `bash ${bash.version} has` : "The bash version is unknown, so bash may have";
-  return `${which} no associative arrays. Cells get no ${CELL_REF}. Start sherry with --bash set to bash 4 or later.`;
+  return bash?.version ? t("bash.noAssoc", { version: bash.version, ref: CELL_REF }) : t("bash.unknown", { ref: CELL_REF });
 }

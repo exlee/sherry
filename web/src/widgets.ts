@@ -2,6 +2,7 @@
 
 import { joinPicked, matches, picked } from "./choices.ts";
 import type { Choice, Widget } from "./protocol.ts";
+import { t } from "./i18n.ts";
 
 export type SetValue = (name: string, value: string) => void;
 
@@ -150,7 +151,7 @@ export class WidgetPanel {
         button.append(track, state);
         const show = (v: string | undefined) => {
           button.setAttribute("aria-checked", v === undefined ? "mixed" : String(v === "true"));
-          state.textContent = v === undefined ? "–" : v === "true" ? "on" : "off";
+          state.textContent = v === undefined ? "–" : v === "true" ? t("widget.on") : t("widget.off");
         };
         show(value);
         button.addEventListener("click", () => {
@@ -166,7 +167,7 @@ export class WidgetPanel {
         const placeholder = document.createElement("option");
         placeholder.value = "";
         placeholder.disabled = true;
-        placeholder.textContent = widget.attrs.placeholder || "choose…";
+        placeholder.textContent = widget.attrs.placeholder || t("widget.choose");
         placeholder.hidden = value !== undefined;
         select.append(placeholder);
         const nodes = choicesOf(widget).map((choice) => {
@@ -258,7 +259,7 @@ function withSearch(widget: Widget, control: HTMLElement, filter: (query: string
   wrap.className = "choice-search";
   const search = document.createElement("input");
   search.type = "search";
-  search.placeholder = "Search…";
+  search.placeholder = t("widget.search");
   search.addEventListener("input", () => filter(search.value));
   wrap.append(search, control);
   return wrap;

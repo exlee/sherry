@@ -3,6 +3,7 @@
 // or a cancelled run.
 
 import type { CellView, Status } from "./protocol.ts";
+import { t } from "./i18n.ts";
 
 // playRuns picks the cells that a switch to play mode runs: cells that never
 // ran and cells with outdated output. Play mode shows only output, so these
@@ -13,8 +14,8 @@ export function playRuns<T>(cells: readonly T[], status: (cell: T) => Status): T
 
 export function statusText(view: Pick<CellView, "status" | "exit" | "missing">): string {
   const { status, exit, missing } = view;
-  if (status === "waiting" && missing?.length) return `waiting for ${missing.map((name) => `$${name}`).join(" ")}`;
-  if (status === "cancelled") return status;
-  if (status !== "running" && exit !== undefined && exit !== null && exit !== 0) return `exit ${exit}`;
+  if (status === "waiting" && missing?.length) return t("status.waiting", { names: missing.map((name) => `$${name}`).join(" ") });
+  if (status === "cancelled") return t("status.cancelled");
+  if (status !== "running" && exit !== undefined && exit !== null && exit !== 0) return t("status.exit", { code: exit });
   return "";
 }

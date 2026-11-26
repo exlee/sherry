@@ -24,6 +24,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"axk.sh/sherry/internal/i18n"
 	"axk.sh/sherry/internal/kernel"
 	"axk.sh/sherry/internal/runner"
 	"axk.sh/sherry/internal/theme"
@@ -73,10 +74,10 @@ const (
 const MsgHello = "hello"
 
 // ErrUnknownMessage is returned for a message type the server does not know.
-var ErrUnknownMessage = errors.New("unknown message type")
+var ErrUnknownMessage = errors.New(i18n.T(i18n.UnknownMessage))
 
 // ErrReadOnly is returned for a save in play mode.
-var ErrReadOnly = errors.New("notebook is read-only in play mode")
+var ErrReadOnly = errors.New(i18n.T(i18n.ReadOnly))
 
 // ClientMessage is one action from the browser.
 type ClientMessage struct {
@@ -317,7 +318,7 @@ func (s *Server) Token() string { return s.token }
 // ServeHTTP routes editor requests.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
-		http.Error(w, "forbidden: open the URL that `sherry edit` printed", http.StatusForbidden)
+		http.Error(w, i18n.T(i18n.Forbidden), http.StatusForbidden)
 
 		return
 	}
@@ -468,7 +469,7 @@ func (s *Server) readLoop(ctx context.Context, conn *websocket.Conn, c *client) 
 
 		var msg ClientMessage
 		if err := json.Unmarshal(data, &msg); err != nil {
-			s.reply(c, kernel.Event{Type: kernel.EventError, Error: "bad message: " + err.Error()})
+			s.reply(c, kernel.Event{Type: kernel.EventError, Error: i18n.T(i18n.BadMessage, err)})
 
 			continue
 		}

@@ -8,6 +8,7 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { tags } from "@lezer/highlight";
 import { search, searchKeymap } from "@codemirror/search";
 import { display, isMac } from "./shortcuts.ts";
+import { t } from "./i18n.ts";
 import { decodeBase64, type CellView, type KernelEvent, type Size, type Theme } from "./protocol.ts";
 import { TerminalOutput, TextOutput } from "./output.ts";
 import { WidgetPanel, type SetValue } from "./widgets.ts";
@@ -144,15 +145,15 @@ export class Cell {
     this.marker.addEventListener("input", () => host.changed());
     this.status.className = "status";
     this.tagList.className = "cell-tags";
-    this.runButton = button("▶", `Run (${display("Mod-Enter", isMac(navigator.platform))})`, () => host.run(this), "btn run");
+    this.runButton = button("▶", t("cell.run", { keys: display("Mod-Enter", isMac(navigator.platform)) }), () => host.run(this), "btn run");
     const tools = document.createElement("div");
     tools.className = "cell-tools";
     tools.append(
-      button("■", "Stop", () => host.stop(this)),
-      button("↑", "Move up", () => host.move(this, -1)),
-      button("↓", "Move down", () => host.move(this, 1)),
-      button("+", "Add cell below", () => host.addAfter(this)),
-      button("✕", "Delete cell (click twice)", () => this.armDelete()),
+      button("■", t("cell.stop"), () => host.stop(this)),
+      button("↑", t("cell.moveUp"), () => host.move(this, -1)),
+      button("↓", t("cell.moveDown"), () => host.move(this, 1)),
+      button("+", t("cell.addBelow"), () => host.addAfter(this)),
+      button("✕", t("cell.delete"), () => this.armDelete()),
     );
     head.append(this.runButton, this.marker, this.tagList, this.status, tools);
 
@@ -261,18 +262,18 @@ export class Cell {
     if (depsKey === this.depsKey) return;
     this.depsKey = depsKey;
     this.inputs.replaceChildren();
-    if (ins.length || calls.length) this.inputs.append(chip("reads", "label"));
+    if (ins.length || calls.length) this.inputs.append(chip(t("cell.reads"), "label"));
     for (const name of ins) this.inputs.append(chip(`$${name}`, "in"));
     for (const name of calls) this.inputs.append(chip(`${name}()`, "in"));
 
     this.outputs.replaceChildren();
     const outs = this.view.outputs;
     if (outs.length) {
-      this.outputs.append(chip("sets", "label"));
+      this.outputs.append(chip(t("cell.sets"), "label"));
       for (const out of outs) {
         const text = out.func ? `${out.name}()` : `$${out.name}`;
         const cls = out.unset ? "out unset" : out.exported ? "out exported" : "out";
-        this.outputs.append(chip(text, cls, out.decl ?? "unset"));
+        this.outputs.append(chip(text, cls, out.decl ?? t("cell.unset")));
       }
     }
   }
