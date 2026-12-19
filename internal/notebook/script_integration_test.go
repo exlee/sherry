@@ -26,8 +26,6 @@ const setupMarker = notebook.MarkerPrefix + " setup:\n"
 func TestSavedScriptRuns(t *testing.T) {
 	t.Parallel()
 
-	const devops = "devops"
-
 	cells := []notebook.Cell{
 		{Body: shebang},
 		{Marker: setupMarker, Body: "set -u\n"},
@@ -48,7 +46,7 @@ func TestSavedScriptRuns(t *testing.T) {
 	}
 
 	rapid.Check(t, func(rt *rapid.T) {
-		role := rapid.SampledFrom([]string{"", devops, "vendor", "other"}).Draw(rt, "role")
+		role := rapid.SampledFrom([]string{"", devops, vendor, "other"}).Draw(rt, "role")
 
 		cmd := exec.CommandContext(t.Context(), "bash", path)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -67,7 +65,7 @@ func TestSavedScriptRuns(t *testing.T) {
 		switch role {
 		case "", devops:
 			want += ",ops"
-		case "vendor":
+		case vendor:
 			want += ",vendor"
 		}
 
@@ -233,7 +231,7 @@ func TestSavedScriptDefersCells(t *testing.T) {
 func TestSavedScriptFiltersTags(t *testing.T) {
 	t.Parallel()
 
-	pool := []string{"devops", "sre", "vendor"}
+	pool := []string{devops, "sre", vendor}
 
 	rapid.Check(t, func(rt *rapid.T) {
 		tagSets := rapid.SliceOfN(rapid.SliceOfNDistinct(rapid.SampledFrom(pool), 0, len(pool), rapid.ID[string]), 1, 4).
@@ -294,7 +292,7 @@ func TestSavedScriptFailsReaderOfSkippedCell(t *testing.T) {
 
 	rapid.Check(t, func(rt *rapid.T) {
 		value := rapid.StringMatching(`[a-z]{1,6}`).Draw(rt, "value")
-		selected := rapid.SampledFrom([]string{"", "test", "devops", "test,devops"}).Draw(rt, "selected")
+		selected := rapid.SampledFrom([]string{"", "test", devops, "test,devops"}).Draw(rt, "selected")
 
 		cells := []notebook.Cell{
 			{Marker: "### " + producer + ": " + notebook.TagsAttr + "=test\n", Body: "echo -n " + value + "\n"},
@@ -318,7 +316,7 @@ func TestSavedScriptFailsReaderOfSkippedCell(t *testing.T) {
 
 		out, err := cmd.Output()
 
-		if selected == "devops" {
+		if selected == devops {
 			if err == nil || strings.Contains(string(out), "got") {
 				rt.Fatalf("reader ran without its producer: %v %q\n%s", err, out, src)
 			}

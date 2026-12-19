@@ -14,6 +14,12 @@ import (
 	"github.com/exlee/sherry/internal/words"
 )
 
+// Tags and roles in the test notebooks.
+const (
+	devops = "devops"
+	vendor = "vendor"
+)
+
 // lineGen draws notebook lines, biased toward markers and widget lines.
 func lineGen() *rapid.Generator[string] {
 	return rapid.OneOf(
@@ -336,7 +342,7 @@ func TestCondRoundTrip(t *testing.T) {
 		attrs := map[string]string{}
 
 		if rapid.Bool().Draw(t, "tagged") {
-			attrs[notebook.TagsAttr] = rapid.SampledFrom([]string{"devops", kw, "a," + kw}).Draw(t, "tags")
+			attrs[notebook.TagsAttr] = rapid.SampledFrom([]string{devops, kw, "a," + kw}).Draw(t, "tags")
 		}
 
 		header := notebook.Header{Kind: kind, Name: name, Attrs: attrs, Cond: cond}

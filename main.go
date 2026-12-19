@@ -420,16 +420,9 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 		return fmt.Errorf("edit: %w", err)
 	}
 
-	// Without a key the server makes a random token, and a tab from an
-	// earlier run cannot reconnect.
-	token := ""
-	if secret, err := server.Secret(server.SecretDir()); err == nil {
-		token = server.TokenFor(secret, abs, time.Now())
-	}
-
 	srv, err := server.New(server.Config{
 		Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme, Play: opts.play,
-		Token: token,
+		Token: accessToken(abs),
 	})
 	if err != nil {
 		k.Close()
@@ -444,6 +437,18 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 	}
 
 	return serveErr
+}
+
+// accessToken returns the token of the notebook at abs, or "" when there is
+// no key. Then the server makes a random token, and a tab from an earlier
+// run cannot reconnect.
+func accessToken(abs string) string {
+	secret, err := server.Secret(server.SecretDir())
+	if err != nil {
+		return ""
+	}
+
+	return server.TokenFor(secret, abs, time.Now())
 }
 
 // stuck reports runs that did not end after Close killed them. It writes a
