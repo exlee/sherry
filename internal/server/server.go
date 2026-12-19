@@ -7,6 +7,7 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -18,7 +19,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -269,11 +272,13 @@ type Config struct {
 
 // TokenFor returns the access token of the notebook at the absolute path abs
 // on the date of day. The token stays the same for one notebook through one
-// day, so an open tab can reconnect to a restarted sherry.
-func TokenFor(abs string, day time.Time) string {
-	sum := sha256.Sum256([]byte(abs + "\x00" + day.Format(time.DateOnly)))
+// day, so an open tab can reconnect to a restarted sherry. Only a holder of
+// secret can compute it.
+func TokenFor(secret []byte, abs string, day time.Time) string {
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(abs + "\x00" + day.Format(time.DateOnly)))
 
-	return hex.EncodeToString(sum[:tokenBytes])
+	return hex.EncodeToString(mac.Sum(nil)[:tokenBytes])
 }
 
 // PortFor returns the port that sherry tries first for the notebook at the
@@ -317,7 +322,7 @@ func (s *Server) Token() string { return s.token }
 
 // ServeHTTP routes editor requests.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+	if !localHost(r) || !s.authorized(r) {
 		http.Error(w, i18n.T(i18n.Forbidden), http.StatusForbidden)
 
 		return
@@ -383,6 +388,23 @@ func (s *Server) Dispatch(msg ClientMessage) error {
 	}
 
 	return nil
+}
+
+// localHost reports whether the Host header of a loopback connection is an
+// IP address or localhost. Any other name is a site whose DNS record points
+// at this machine (DNS rebinding).
+func localHost(r *http.Request) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok || !local.IP.IsLoopback() {
+		return true
+	}
+
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+
+	return strings.EqualFold(host, "localhost") || net.ParseIP(strings.Trim(host, "[]")) != nil
 }
 
 func (s *Server) authorized(r *http.Request) bool {

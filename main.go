@@ -420,9 +420,16 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 		return fmt.Errorf("edit: %w", err)
 	}
 
+	// Without a key the server makes a random token, and a tab from an
+	// earlier run cannot reconnect.
+	token := ""
+	if secret, err := server.Secret(server.SecretDir()); err == nil {
+		token = server.TokenFor(secret, abs, time.Now())
+	}
+
 	srv, err := server.New(server.Config{
 		Kernel: k, Hub: hub, Themes: themes, Theme: opts.theme, Play: opts.play,
-		Token: server.TokenFor(abs, time.Now()),
+		Token: token,
 	})
 	if err != nil {
 		k.Close()
