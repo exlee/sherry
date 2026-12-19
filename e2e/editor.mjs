@@ -96,6 +96,9 @@ async function waitFor(cdp, session, expr, what) {
 }
 
 const text = (needle) => `document.body.innerText.includes(${JSON.stringify(needle)})`;
+// cellBy finds a cell by name under a current (### NAME:) or old (# %% cell: NAME) marker.
+const cellBy = (name) =>
+  `[...document.querySelectorAll(".cell")].find((c) => /^(### (\\w+ )?|# %% cell:? )'?${name}'?(:|\\s|$)/.test(c.querySelector(".marker").value))`;
 
 try {
   const tutorial = (topic) =>
@@ -208,7 +211,7 @@ try {
     "Runtime.evaluate",
     {
       expression: `(() => {
-        const out = [...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.trim().endsWith("cell: pick")).querySelector(".text-output");
+        const out = ${cellBy("pick")}.querySelector(".text-output");
         window.__gaps = 0;
         new MutationObserver(() => { if (!out.textContent.includes("result: ")) window.__gaps++; }).observe(out, { subtree: true, childList: true, characterData: true });
       })()`,
@@ -334,11 +337,10 @@ try {
   // tag filter hides tagged cells and keeps the selection in the URL.
   const audienceURL = await tutorial("audience");
   await navigate(audienceURL);
-  const cellBy = (name) => `[...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.includes(${JSON.stringify(`cell: ${name} `)}))`;
   const statusOf = (name, status) => `${cellBy(name)}?.dataset.status === ${JSON.stringify(status)}`;
   const visible = (name) => `${cellBy(name)}?.offsetParent !== null`;
   await waitFor(cdp, sessionId, `${statusOf("cluster", "done")} && ${statusOf("vendor", "done")} && ${statusOf("env-only", "hidden")}`, "conditions ran: role cells done, env-only hidden");
-  await waitFor(cdp, sessionId, visible("env-only"), "edit mode keeps the hidden cell on the page");
+  await waitFor(cdp, sessionId, `!${visible("env-only")} && ${visible("cluster")}`, "edit mode drops the hidden cell");
   await cdp.send("Runtime.evaluate", { expression: `document.getElementById("mode").click()` }, sessionId);
   await waitFor(cdp, sessionId, `!${visible("env-only")} && ${visible("cluster")}`, "play mode drops the hidden cell");
 await cdp.send("Runtime.evaluate", { expression: `document.getElementById("settings").click(); document.getElementById("show-hidden").click()` }, sessionId);
@@ -365,9 +367,8 @@ await waitFor(cdp, sessionId, `!${visible("env-only")} && document.getElementByI
     waitingPath,
     ["# %% cell: setvar", "A=123", "# %% cell: ask", "# @text WHO", 'echo "asked $WHO"', "# %% cell: show", 'echo "hello $WHO from $A"', "# %% cell: free", "echo free-ran", ""].join("\n"),
   );
-  const named = (name) => `[...document.querySelectorAll(".cell")].find((c) => c.querySelector(".marker").value.trim().endsWith(${JSON.stringify(`cell: ${name}`)}))`;
-  const playStatus = (name, status) => `${named(name)}?.dataset.status === ${JSON.stringify(status)}`;
-  const playVisible = (name) => `${named(name)}?.offsetParent !== null`;
+  const playStatus = (name, status) => `${cellBy(name)}?.dataset.status === ${JSON.stringify(status)}`;
+  const playVisible = (name) => `${cellBy(name)}?.offsetParent !== null`;
   const waitingURL = await start(sherryBin, ["play", "--no-open", waitingPath], /http:\/\/\S+/, "stdout");
   await navigate(waitingURL);
   await waitFor(
@@ -379,7 +380,7 @@ await waitFor(cdp, sessionId, `!${visible("env-only")} && document.getElementByI
   await waitFor(cdp, sessionId, `!${playVisible("setvar")} && !${playVisible("show")} && ${playVisible("ask")}`, "anonymous cells hidden, the waiting widget cell shown");
   await screenshot("play-waiting");
   await cdp.send("Runtime.evaluate", {
-    expression: `(() => { const i = ${named("ask")}.querySelector(".widgets input"); i.value = "world"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+    expression: `(() => { const i = ${cellBy("ask")}.querySelector(".widgets input"); i.value = "world"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); })()`,
   }, sessionId);
   await waitFor(cdp, sessionId, `${text("hello world from 123")} && ${playVisible("show")}`, "submitting the widget ran the waiting cells");
   step("passed");

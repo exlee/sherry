@@ -148,9 +148,9 @@ The condition runs before the body, in a subshell, after the widgets, setup
 cells and earlier outputs are loaded. It also sees the environment of
 sherry (`ROLE=devops sherry play file.sh`). When the condition fails, the
 body does not run, the cell is `hidden` and later cells get no outputs
-from it. Play mode hides such cells; edit mode dims them. The variables
-that the condition reads rerun the cell like any other input. PTY cells
-get a check without a body when their inputs change.
+from it. The page hides such cells; Show hidden in the gear menu shows them
+dimmed. The variables that the condition reads rerun the cell like any other
+input. PTY cells get a check without a body when their inputs change.
 
 ## Reactivity
 
