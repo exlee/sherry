@@ -6,7 +6,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/runner"
 )
 
 func TestParseBashVersion(t *testing.T) {

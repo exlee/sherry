@@ -12,10 +12,10 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/shellast"
-	"axk.sh/sherry/internal/tutorial"
-	"axk.sh/sherry/internal/uiproto"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/shellast"
+	"github.com/exlee/sherry/internal/tutorial"
+	"github.com/exlee/sherry/internal/uiproto"
 )
 
 // TestEditCreatesEmptyNotebook checks that a missing file becomes a valid

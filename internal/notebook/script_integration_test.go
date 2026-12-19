@@ -13,8 +13,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // setupMarker opens a setup cell.

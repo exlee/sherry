@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"axk.sh/sherry/internal/capture"
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/shellast"
-	"axk.sh/sherry/internal/uiproto"
+	"github.com/exlee/sherry/internal/capture"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/shellast"
+	"github.com/exlee/sherry/internal/uiproto"
 )
 
 // Status is the run state of a cell.

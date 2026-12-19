@@ -7,7 +7,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/server"
+	"github.com/exlee/sherry/internal/server"
 )
 
 // fakeClock hands out timers that fire only when the test fires them.

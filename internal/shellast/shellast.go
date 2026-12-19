@@ -14,7 +14,7 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // Analysis is the static view of one cell.

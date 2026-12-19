@@ -10,7 +10,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/uiproto"
+	"github.com/exlee/sherry/internal/uiproto"
 )
 
 func elementGen() *rapid.Generator[uiproto.Element] {

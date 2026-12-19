@@ -6,9 +6,9 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/server"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/server"
 )
 
 // fakeKernel counts saves and accepts every other action.

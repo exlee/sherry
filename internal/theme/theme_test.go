@@ -10,7 +10,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/theme"
+	"github.com/exlee/sherry/internal/theme"
 )
 
 // TestBuiltinThemesValid checks that every embedded theme loads and that the

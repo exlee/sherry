@@ -3,8 +3,8 @@ package kernel
 import (
 	"slices"
 
-	"axk.sh/sherry/internal/capture"
-	"axk.sh/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/capture"
+	"github.com/exlee/sherry/internal/runner"
 )
 
 // LastKey is $_, which holds the stdout of the previous cell.

@@ -15,10 +15,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/server"
-	"axk.sh/sherry/internal/theme"
-	"axk.sh/sherry/internal/uiproto"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/server"
+	"github.com/exlee/sherry/internal/theme"
+	"github.com/exlee/sherry/internal/uiproto"
 )
 
 const notebook = `# %% cell: greet
@@ -42,7 +42,7 @@ func startSource(t *testing.T, notebook string) (*httptest.Server, *server.Serve
 	}
 
 	bin := filepath.Join(t.TempDir(), "sherry")
-	if out, err := goBuild(t, "go", "build", "-o", bin, "axk.sh/sherry"); err != nil {
+	if out, err := goBuild(t, "go", "build", "-o", bin, "github.com/exlee/sherry"); err != nil {
 		t.Fatalf("build sherry: %v\n%s", err, out)
 	}
 

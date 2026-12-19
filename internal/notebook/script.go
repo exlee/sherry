@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/shellast"
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/shellast"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // On disk, the saved script runs top to bottom as a plain bash script. Save

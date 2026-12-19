@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/shellast"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/shellast"
 )
 
 const reactiveNotebook = `#!/usr/bin/env bash

@@ -24,10 +24,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"axk.sh/sherry/internal/i18n"
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/theme"
+	"github.com/exlee/sherry/internal/i18n"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/theme"
 )
 
 //go:embed dist

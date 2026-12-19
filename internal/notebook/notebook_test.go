@@ -10,8 +10,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // lineGen draws notebook lines, biased toward markers and widget lines.

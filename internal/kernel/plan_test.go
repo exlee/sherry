@@ -6,8 +6,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/capture"
-	"axk.sh/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/capture"
+	"github.com/exlee/sherry/internal/kernel"
 )
 
 var names = []string{"a", "b", "c", "d"}

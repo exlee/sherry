@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strings"
 
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // MaxPayload is the largest encoded element that the Splitter accepts.

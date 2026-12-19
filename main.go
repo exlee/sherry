@@ -28,14 +28,14 @@ import (
 	"syscall"
 	"time"
 
-	"axk.sh/sherry/internal/i18n"
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/server"
-	"axk.sh/sherry/internal/theme"
-	"axk.sh/sherry/internal/tutorial"
-	"axk.sh/sherry/internal/uiproto"
+	"github.com/exlee/sherry/internal/i18n"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/server"
+	"github.com/exlee/sherry/internal/theme"
+	"github.com/exlee/sherry/internal/tutorial"
+	"github.com/exlee/sherry/internal/uiproto"
 )
 
 // emptyNotebook is the content of a notebook that `sherry edit` creates.

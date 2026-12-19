@@ -31,7 +31,7 @@ linters:
           list-mode: strict
           allow:
             - $gostd
-            - axk.sh/sherry
+            - github.com/exlee/sherry
             - github.com/coder/websocket
             - github.com/creack/pty
             - mvdan.cc/sh/v3
@@ -58,4 +58,4 @@ formatters:
       sections:
         - standard
         - default
-        - prefix(axk.sh/sherry)
+        - prefix(github.com/exlee/sherry)

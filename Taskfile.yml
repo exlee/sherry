@@ -65,7 +65,7 @@ tasks:
     desc: golangci-lint with every linter, nilaway, govulncheck
     cmds:
       - '{{.TOOL}} golangci-lint run ./...'
-      - '{{.TOOL}} nilaway -include-pkgs=axk.sh/sherry -test=false ./...'
+      - '{{.TOOL}} nilaway -include-pkgs=github.com/exlee/sherry -test=false ./...'
       - '{{.TOOL}} govulncheck ./...'
 
   check:

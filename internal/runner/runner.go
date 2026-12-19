@@ -25,8 +25,8 @@ import (
 
 	"github.com/creack/pty"
 
-	"axk.sh/sherry/internal/capture"
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/capture"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // Stream names an output stream.

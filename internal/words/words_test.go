@@ -7,7 +7,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // TestQuoteSplitRoundTrip checks that any list of quoted words splits back

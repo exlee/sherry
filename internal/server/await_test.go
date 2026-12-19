@@ -7,7 +7,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/server"
+	"github.com/exlee/sherry/internal/server"
 )
 
 // TestAwaitTab checks that AwaitTab reports a tab that joined before or

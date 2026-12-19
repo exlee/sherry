@@ -9,8 +9,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/notebook"
-	"axk.sh/sherry/internal/shellast"
+	"github.com/exlee/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/shellast"
 )
 
 // shebang is the first line of a script.

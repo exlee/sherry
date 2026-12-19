@@ -10,8 +10,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/notebook"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/notebook"
 )
 
 // genNotebook draws a notebook from a small set of cells, so that sources

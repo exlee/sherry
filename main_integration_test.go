@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"axk.sh/sherry/internal/i18n"
-	"axk.sh/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/i18n"
+	"github.com/exlee/sherry/internal/kernel"
 )
 
 // TestCtrlCStopsStubbornCell checks that Ctrl-C ends `sherry edit` while a

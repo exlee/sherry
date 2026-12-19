@@ -8,7 +8,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/shellast"
+	"github.com/exlee/sherry/internal/shellast"
 )
 
 func nameGen() *rapid.Generator[string] {

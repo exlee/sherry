@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // Kind tells variables and functions apart.

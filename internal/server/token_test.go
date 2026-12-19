@@ -6,7 +6,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/server"
+	"github.com/exlee/sherry/internal/server"
 )
 
 func day(t *rapid.T, label string) time.Time {

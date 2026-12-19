@@ -16,9 +16,9 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/capture"
-	"axk.sh/sherry/internal/runner"
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/capture"
+	"github.com/exlee/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/words"
 )
 
 type sink struct {

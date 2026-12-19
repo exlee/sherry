@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // WidgetType names an input widget.

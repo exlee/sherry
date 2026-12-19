@@ -7,7 +7,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/capture"
+	"github.com/exlee/sherry/internal/capture"
 )
 
 func keyGen() *rapid.Generator[capture.Key] {

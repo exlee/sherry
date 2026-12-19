@@ -8,7 +8,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"axk.sh/sherry/internal/i18n"
+	"github.com/exlee/sherry/internal/i18n"
 )
 
 // verb matches a fmt verb with its flags, width and precision.

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"axk.sh/sherry/internal/kernel"
-	"axk.sh/sherry/internal/runner"
+	"github.com/exlee/sherry/internal/kernel"
+	"github.com/exlee/sherry/internal/runner"
 )
 
 // stubborn is a run that ignores cancellation and exits only when killed.

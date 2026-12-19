@@ -1,4 +1,4 @@
-module axk.sh/sherry/tools
+module github.com/exlee/sherry/tools
 
 go 1.27.4
 

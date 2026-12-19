@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"axk.sh/sherry/internal/words"
+	"github.com/exlee/sherry/internal/words"
 )
 
 // Kind is the execution mode of a cell.
