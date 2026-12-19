@@ -7,7 +7,7 @@
 
 ### sherry:
 # CELL[name] holds the stdout of a cell that a later cell reads. CELL needs bash 4.
-declare -A CELL
+declare -A CELL 2>/dev/null || { echo 'sherry: this script needs bash 4 or later' >&2; exit 1; }
 
 ### setup:
 # The setup cell runs before every cell. Put shared options here.

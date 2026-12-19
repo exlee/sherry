@@ -41,7 +41,7 @@ const SherryMarker = MarkerPrefix + " " + SherryName + ":"
 
 // sherryBody declares CELL for the cells that capture their stdout.
 const sherryBody = "# CELL[name] holds the stdout of a cell that a later cell reads. CELL needs bash 4.\n" +
-	"declare -A " + runner.CellVar + "\n"
+	"declare -A " + runner.CellVar + " 2>/dev/null || { echo 'sherry: this script needs bash 4 or later' >&2; exit 1; }\n"
 
 // HelperPrefix starts the names of the sherry variables in the saved script.
 const HelperPrefix = "__sherry_"

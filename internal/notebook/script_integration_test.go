@@ -335,3 +335,42 @@ func TestSavedScriptFailsReaderOfSkippedCell(t *testing.T) {
 		}
 	})
 }
+
+// TestSavedScriptStopsWithoutAssoc checks that a script that needs CELL stops
+// before its first cell on a bash without associative arrays. A stub of
+// declare stands in for the old bash: it rejects -A as bash 3.2 does.
+func TestSavedScriptStopsWithoutAssoc(t *testing.T) {
+	t.Parallel()
+
+	src, err := notebook.Save([]notebook.Cell{
+		{Body: shebang},
+		{Marker: "### first:\n", Body: "echo ran\n"},
+		{Marker: "### second:\n", Body: "echo \"${CELL[first]}\"\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "stub.sh")
+	path := filepath.Join(dir, "nb.sh")
+
+	if err := os.WriteFile(stub, []byte("declare() { [[ $1 != -A ]] && builtin declare \"$@\"; }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr strings.Builder
+
+	cmd := exec.CommandContext(t.Context(), "bash", path)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "BASH_ENV=" + stub}
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err == nil || stdout.Len() > 0 || stderr.Len() == 0 {
+		t.Fatalf("err %v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
+	}
+}
