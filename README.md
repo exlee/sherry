@@ -2,6 +2,28 @@
 
 Edit a bash script as a reactive notebook in the browser.
 
+## Install
+
+Install with Go 1.27.5 or later:
+
+```sh
+go install github.com/exlee/sherry@latest
+```
+
+Or download a binary for macOS or Linux from the
+[releases page](https://github.com/exlee/sherry/releases). For example, on a
+Mac with Apple silicon:
+
+```sh
+curl -fL https://github.com/exlee/sherry/releases/latest/download/sherry_darwin_arm64.tar.gz | tar -xz sherry
+mkdir -p ~/.local/bin && mv sherry ~/.local/bin/
+```
+
+The other archives are `sherry_darwin_amd64`, `sherry_linux_amd64` and
+`sherry_linux_arm64`.
+
+## Usage
+
 ```sh
 sherry edit file.sh        # a missing file is created with one empty cell
 sherry play file.sh        # read-only: code hidden, widgets and outputs shown
