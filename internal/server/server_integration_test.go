@@ -91,7 +91,7 @@ func TestTokenRequired(t *testing.T) {
 
 	_ = resp.Body.Close()
 
-	if resp.StatusCode != http.StatusSeeOther || len(resp.Cookies()) == 0 || resp.Cookies()[0].Name != server.CookieName {
+	if resp.StatusCode != http.StatusSeeOther || len(resp.Cookies()) == 0 || resp.Cookies()[0].Name != server.CookieName(strings.TrimPrefix(ts.URL, "http://")) {
 		t.Fatalf("token visit: status %d cookies %v", resp.StatusCode, resp.Cookies())
 	}
 }
@@ -104,7 +104,7 @@ func TestRunOverWebSocket(t *testing.T) {
 	ts, srv := start(t)
 	ctx := t.Context()
 
-	header := http.Header{"Cookie": {server.CookieName + "=" + srv.Token()}}
+	header := http.Header{"Cookie": {server.CookieName(strings.TrimPrefix(ts.URL, "http://")) + "=" + srv.Token()}}
 
 	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {

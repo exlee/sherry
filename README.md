@@ -27,6 +27,7 @@ The other archives are `sherry_darwin_amd64`, `sherry_linux_amd64` and
 ```sh
 sherry edit file.sh        # a missing file is created with one empty cell
 sherry play file.sh        # read-only: code hidden, widgets and outputs shown
+sherry edit file.sh a b    # the cells see a and b as $1 and $2
 sherry tutorial             # list the tutorials
 sherry tutorial widgets     # open a copy of a tutorial notebook
 ```
@@ -143,6 +144,26 @@ so it needs bash 4 or later (`--bash`).
 `CELL` also works in a plain `bash file.sh` run, through the capture that
 save writes. A PTY cell runs without capture, so its stdout stays a terminal
 and it leaves no entry.
+
+Words after the file name are the script arguments. Setup cells, conditions,
+widget attributes and cell bodies see them as `$1`, `$@` and `$#`. Flags of
+sherry go before the file name. Every cell starts with the same arguments:
+`shift` or `set --` in a cell does not reach later cells, but in a setup
+cell it does.
+
+## Saving
+
+The editor saves shortly after each edit. Changes that another editor makes
+to the file show up in the open page. While sherry is stopped, edits stay in
+the page, and the page saves them after it reconnects. When a cell changed
+both in the page and in the file, the cell shows the version of the file
+with the buttons Keep mine and Use the file; until a choice, the file keeps
+its version and the cell does not run.
+
+A save through a symbolic link writes the file behind the link.
+
+`z` in command mode and the Undo delete button bring back the cell that was
+deleted or cut last, until the page closes.
 
 ## Tags and conditions
 

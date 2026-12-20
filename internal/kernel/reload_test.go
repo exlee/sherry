@@ -113,7 +113,7 @@ func TestReloadIgnoresOwnSave(t *testing.T) {
 	defer k.Close()
 
 	cells := k.Snapshot().Cells
-	if err := k.Save([]kernel.CellInput{{ID: cells[0].ID, Marker: cells[0].Marker, Body: "echo changed\n"}}); err != nil {
+	if err := k.Save("tab", 0, []kernel.CellInput{{ID: cells[0].ID, Marker: cells[0].Marker, Body: changedBody}}); err != nil {
 		t.Fatal(err)
 	}
 

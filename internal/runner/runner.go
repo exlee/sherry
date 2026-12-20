@@ -83,6 +83,8 @@ type Spec struct {
 	Bin string
 	// Env is the base environment.
 	Env []string
+	// Args are the positional parameters $1, $2 and so on.
+	Args []string
 	// Widgets are exported before the setup cell runs.
 	Widgets map[string]string
 	// Setup is the body of the setup cell. It runs before every cell.
@@ -185,7 +187,7 @@ func Start(ctx context.Context, spec Spec, out Output) (*Proc, error) {
 	}
 
 	//nolint:gosec // Running the user's notebook cell is the purpose of the tool.
-	cmd := exec.CommandContext(ctx, bash, "--noprofile", "--norc", files.driver)
+	cmd := exec.CommandContext(ctx, bash, append([]string{"--noprofile", "--norc", files.driver}, spec.Args...)...)
 	cmd.Dir = spec.Dir
 	cmd.Env = append(slices.Clone(spec.Env),
 		EnvBin+"="+spec.Bin, EnvDir+"="+dir, EnvCell+"="+spec.Name, EnvFile+"="+spec.File)
@@ -428,7 +430,7 @@ fi
 __sherry_snap "$` + EnvDir + `/before"
 trap '__sherry_rc=$?; __sherry_snap "$` + EnvDir + `/after"; exit $__sherry_rc' EXIT
 source "$` + EnvDir + `/cells/` + name + `.sh"
-` + cellFunc + `
+` + cellFunc + ` "$@"
 `
 }
 

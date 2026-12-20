@@ -20,7 +20,7 @@ func (k *fakeKernel) SnapshotAnd(fn func()) kernel.Snapshot {
 	return kernel.Snapshot{}
 }
 
-func (k *fakeKernel) Save([]kernel.CellInput) error {
+func (k *fakeKernel) Save(string, int, []kernel.CellInput) error {
 	k.saves++
 
 	return nil

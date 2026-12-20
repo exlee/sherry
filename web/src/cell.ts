@@ -1,6 +1,6 @@
 // One notebook cell: marker line, editor, widgets and output.
 
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { EditorState, RangeSetBuilder, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, lineNumbers, drawSelection, highlightActiveLine, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, bracketMatching, syntaxHighlighting } from "@codemirror/language";
@@ -15,6 +15,7 @@ import { WidgetPanel, type SetValue } from "./widgets.ts";
 import { isAnonymous } from "./anonymous.ts";
 import { conditionPassed } from "./condition.ts";
 import { statusText } from "./status.ts";
+import type { LocalCell, Source, Text } from "./merge.ts";
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--keyword)" },
@@ -116,6 +117,9 @@ export class Cell {
   private readonly inputs = document.createElement("div");
   private readonly outputs = document.createElement("div");
   private readonly errors = document.createElement("div");
+  // Shows theirs, the version in the file, until the user picks a side.
+  private readonly conflict = document.createElement("div");
+  private theirs: Text | undefined;
   private readonly editor: EditorView;
   private readonly widgets: WidgetPanel;
   private readonly runButton: HTMLButtonElement;
@@ -163,6 +167,8 @@ export class Cell {
     this.outputs.className = "dep-list";
     deps.append(this.inputs, this.outputs);
     this.errors.className = "cell-errors";
+    this.conflict.className = "cell-conflict";
+    this.conflict.hidden = true;
 
     this.editor = new EditorView({
       parent: document.createElement("div"),
@@ -199,7 +205,7 @@ export class Cell {
     this.outputHost.className = "output-host";
     this.outputHost.append(this.text.root);
 
-    this.root.append(head, this.widgets.root, deps, this.errors, this.editor.dom, this.outputHost);
+    this.root.append(head, this.widgets.root, deps, this.errors, this.conflict, this.editor.dom, this.outputHost);
     this.update(view, values);
     this.replay(view);
   }
@@ -217,15 +223,84 @@ export class Cell {
     return this.view.id;
   }
 
-  source(): { id: string; marker: string; body: string } {
+  source(): Source {
     const marker = this.marker.value.trim() === "" ? "" : this.marker.value + "\n";
     return { id: this.view.id, marker, body: this.editor.state.doc.toString() };
   }
 
-  setBody(body: string): void {
-    if (this.editor.state.doc.toString() !== body) {
-      this.editor.dispatch({ changes: { from: 0, to: this.editor.state.doc.length, insert: body } });
+  // local is the cell as typed, with the open conflict.
+  local(): LocalCell {
+    return { ...this.source(), ...(this.theirs && { theirs: this.theirs }) };
+  }
+
+  // saved is the cell as a save writes it. An open conflict keeps the
+  // version in the file.
+  saved(): Source {
+    return { ...this.source(), ...this.theirs };
+  }
+
+  get conflicted(): boolean {
+    return this.theirs !== undefined;
+  }
+
+  // merge takes the result of a merge with a change made outside this tab.
+  merge(cell: LocalCell): void {
+    this.view = { ...this.view, id: cell.id };
+    const marker = cell.marker.replace(/\r?\n$/, "");
+    if (this.source().marker !== cell.marker) this.marker.value = marker;
+    this.setBody(cell.body, false);
+    this.setConflict(cell.theirs);
+  }
+
+  // reset replaces the output with the one in view, from a new connection.
+  reset(view: CellView): void {
+    this.stale = false;
+    this.condPassed = false;
+    this.text.clear();
+    this.terminal?.clear();
+    this.view.log = view.log;
+    this.renderStatus();
+    this.replay(view);
+  }
+
+  // setBody changes only the text that differs, so the cursor stays.
+  setBody(body: string, undoable = true): void {
+    const old = this.editor.state.doc.toString();
+    if (old === body) return;
+    const limit = Math.min(old.length, body.length);
+    let from = 0;
+    while (from < limit && old[from] === body[from]) from++;
+    let tail = 0;
+    while (tail < limit - from && old[old.length - 1 - tail] === body[body.length - 1 - tail]) tail++;
+    this.editor.dispatch({
+      changes: { from, to: old.length - tail, insert: body.slice(from, body.length - tail) },
+      annotations: Transaction.addToHistory.of(undoable),
+    });
+  }
+
+  private setConflict(theirs: Text | undefined): void {
+    this.theirs = theirs;
+    this.conflict.hidden = !theirs;
+    this.renderRunButton();
+    if (!theirs) {
+      this.conflict.replaceChildren();
+      return;
     }
+    const resolve = (text: Text): void => {
+      this.merge({ id: this.id, ...text });
+      this.host.save();
+      this.focus();
+    };
+    this.conflict.replaceChildren(
+      Object.assign(document.createElement("span"), { textContent: t("cell.conflict") }),
+      button(t("cell.keepMine"), "", () => resolve(this.source())),
+      button(t("cell.useFile"), "", () => resolve(theirs)),
+      Object.assign(document.createElement("pre"), { textContent: theirs.marker + theirs.body }),
+    );
+  }
+
+  private renderRunButton(): void {
+    this.runButton.disabled = this.view.analysis.statements === 0 || this.conflicted;
   }
 
   // update applies server metadata. The editor text stays as typed.
@@ -234,7 +309,7 @@ export class Cell {
     this.view = { ...view, log };
     const kind = view.header.kind;
     this.root.dataset.kind = kind;
-    this.runButton.disabled = view.analysis.statements === 0;
+    this.renderRunButton();
     // Saves echo the notebook back on every edit. Rebuild only what changed,
     // or the page flickers and focused widgets lose focus.
     const widgets = view.widgets ?? [];

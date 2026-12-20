@@ -478,3 +478,28 @@ func TestCheckReportsStatus(t *testing.T) {
 		}
 	})
 }
+
+// TestArgsReachEveryPart checks that the setup cell, the condition, a widget
+// expression and the body all see the script arguments, byte for byte.
+func TestArgsReachEveryPart(t *testing.T) {
+	t.Parallel()
+
+	args := []string{"two words", "-x", "", "$HOME `id` \"q\" 'q'", "line\nbreak", "ż"}
+	spec := runner.Spec{
+		Args:   args,
+		Setup:  `FROM_SETUP=$4`,
+		Cond:   `[[ $# -eq ` + strconv.Itoa(len(args)) + ` && $2 == -x ]]`,
+		Expand: []string{`"$1"`},
+		Body:   "printf '%s\\0' \"$@\"\nprintf '%s' \"$FROM_SETUP\"\n",
+	}
+
+	result, out := run(t, spec)
+
+	if want := strings.Join(args, "\x00") + "\x00" + args[3]; result.Hidden || out.text(runner.Stdout) != want {
+		t.Fatalf("hidden %v, stdout %q, want %q", result.Hidden, out.text(runner.Stdout), want)
+	}
+
+	if got := result.Expanded[spec.Expand[0]]; got != args[0] {
+		t.Fatalf("widget expression got %q, want %q", got, args[0])
+	}
+}
