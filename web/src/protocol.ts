@@ -85,6 +85,10 @@ export interface Snapshot {
   // Widget names mapped to the message of a rejected value.
   invalid?: Record<string, string> | null;
   bash: BashInfo;
+  // Number of changes of the cells, and the client that made the last one;
+  // no author for a change in the file.
+  rev: number;
+  author?: string;
 }
 
 export interface BashInfo {
@@ -131,7 +135,7 @@ export interface Size {
 }
 
 export type ClientMessage =
-  | { type: "save"; cells: { id: string; marker: string; body: string }[] }
+  | { type: "save"; client: string; base: number; cells: { id: string; marker: string; body: string }[] }
   | { type: "run"; cell: string; size?: Size }
   | { type: "runAll"; tags: string[] }
   | { type: "tags"; tags: string[] }

@@ -168,7 +168,7 @@ func TestSaveKeepsOutputs(t *testing.T) {
 
 	inputs = append(inputs, kernel.CellInput{Marker: "# %% cell: extra\n", Body: "echo extra\n"})
 
-	if err := k.Save(inputs); err != nil {
+	if err := k.Save("tab", snap.Rev, inputs); err != nil {
 		t.Fatal(err)
 	}
 
@@ -513,7 +513,7 @@ func TestWidgetExprsFollowCells(t *testing.T) {
 		inputs = append(inputs, kernel.CellInput{ID: cells[header.Name], Marker: raw.Marker, Body: raw.Body})
 	}
 
-	if err := k.Save(inputs); err != nil {
+	if err := k.Save("tab", snap.Rev, inputs); err != nil {
 		t.Fatal(err)
 	}
 
@@ -551,7 +551,7 @@ func TestSaveWritesRunOutputs(t *testing.T) {
 		inputs = append(inputs, kernel.CellInput{ID: view.ID, Marker: view.Marker, Body: view.Body})
 	}
 
-	if err := k.Save(inputs); err != nil {
+	if err := k.Save("tab", snap.Rev, inputs); err != nil {
 		t.Fatal(err)
 	}
 

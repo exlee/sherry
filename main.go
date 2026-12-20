@@ -1,7 +1,7 @@
 // Command sherry edits bash scripts as reactive notebooks in the browser.
 //
-//	sherry edit FILE.sh     open FILE.sh in the browser editor
-//	sherry play FILE.sh     open FILE.sh read-only, code hidden
+//	sherry edit FILE.sh [ARG...]   open FILE.sh in the browser editor
+//	sherry play FILE.sh [ARG...]   open FILE.sh read-only, code hidden
 //	sherry tutorial TOPIC   open a copy of a tutorial notebook
 //	sherry ui KIND ARGS   show a UI element in the output of a cell
 //	sherry render MODE    render standard input or the arguments as MODE
@@ -220,6 +220,8 @@ type editFlags struct {
 	noOpen bool
 	runAll bool
 	play   bool
+	// args are the positional parameters of the notebook.
+	args []string
 }
 
 // parseEditFlags parses the editor flags. Tutorials add -out. run is the
@@ -252,9 +254,11 @@ func edit(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if len(rest) != 1 {
+	if len(rest) == 0 {
 		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.EditNeedsFile))
 	}
+
+	opts.args = rest[1:]
 
 	path, err := filepath.Abs(rest[0])
 	if err != nil {
@@ -276,9 +280,11 @@ func play(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if len(rest) != 1 {
+	if len(rest) == 0 {
 		return fmt.Errorf("%w: %s", errUsage, i18n.T(i18n.PlayNeedsFile))
 	}
+
+	opts.args = rest[1:]
 
 	path, err := filepath.Abs(rest[0])
 	if err != nil {
@@ -408,7 +414,9 @@ func openEditor(path, src string, opts editFlags, stdout, stderr io.Writer) erro
 		stop()
 	})
 
-	cfg := kernel.Config{Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Emit: hub.Emit}
+	cfg := kernel.Config{
+		Path: path, Bash: opts.bash, Shell: shell, Bin: bin, Env: os.Environ(), Args: opts.args, Emit: hub.Emit,
+	}
 	k := kernel.New(cfg, src)
 
 	go k.Watch(ctx, WatchInterval, time.After)

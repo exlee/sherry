@@ -7,7 +7,7 @@
 //
 // Usage: node e2e/editor.mjs [SHERRY_BIN]   (CHROME=path overrides the browser)
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, symlinkSync, watch, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -383,6 +383,93 @@ await waitFor(cdp, sessionId, `!${visible("env-only")} && document.getElementByI
     expression: `(() => { const i = ${cellBy("ask")}.querySelector(".widgets input"); i.value = "world"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); })()`,
   }, sessionId);
   await waitFor(cdp, sessionId, `${text("hello world from 123")} && ${playVisible("show")}`, "submitting the widget ran the waiting cells");
+
+  // Edits survive a stopped sherry, a second editor and a second notebook.
+  const realPath = join(dir, "real.sh");
+  const linkPath = join(dir, "link.sh");
+  writeFileSync(realPath, ["### one:", 'echo "args:$#:$1:$2"', "", "### two:", "echo two", "", "### three:", "echo three", ""].join("\n"));
+  symlinkSync("real.sh", linkPath);
+  // fileHas resolves when the file passes check; it looks after every write.
+  const fileHas = (check, what) =>
+    new Promise((ok, fail) => {
+      const look = () => {
+        if (!check(readFileSync(realPath, "utf8"))) return;
+        clearTimeout(timer);
+        watcher.close();
+        step(`ok: ${what}`);
+        ok();
+      };
+      const watcher = watch(dir, look);
+      const timer = setTimeout(() => {
+        watcher.close();
+        fail(new Error(`waiting for ${what}: ${readFileSync(realPath, "utf8")}`));
+      }, TIMEOUT);
+      look();
+    });
+  const startLink = () => start(sherryBin, ["edit", "--no-open", "--run", linkPath, "first arg", "-x"], /http:\/\/\S+/, "stdout");
+  const linkURL = await startLink();
+  const linkSherry = children.at(-1);
+  await navigate(linkURL);
+  await waitFor(cdp, sessionId, text("args:2:first arg:-x"), "the cell got the script arguments");
+
+  const otherPath = join(dir, "other.sh");
+  const otherURL = await start(sherryBin, ["edit", "--no-open", otherPath], /http:\/\/\S+/, "stdout");
+  await navigate(otherURL);
+  await waitFor(cdp, sessionId, `document.querySelectorAll(".cell").length > 0`, "a second notebook opened");
+  await navigate(new URL("/", linkURL).href);
+  await waitFor(cdp, sessionId, `!!${cellBy("one")}`, "the first notebook reloaded without its token URL");
+
+  const content = (name) => `${cellBy(name)}.querySelector(".cm-content")`;
+  // typeAtEnd types at the end of the body, as a person does.
+  const typeAtEnd = async (name, typed) => {
+    await cdp.send("Runtime.evaluate", { expression: `${content(name)}.focus()` }, sessionId);
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "End", code: "End", windowsVirtualKeyCode: 35, modifiers: 2, commands: ["moveToEndOfDocument"] }, sessionId);
+    await cdp.send("Input.insertText", { text: typed }, sessionId);
+  };
+  const onDisk = (from, to) => writeFileSync(realPath, readFileSync(realPath, "utf8").replace(from, to));
+
+  onDisk("echo two", "echo two-from-vim");
+  await waitFor(cdp, sessionId, `${content("two")}.textContent.includes("two-from-vim")`, "a change in the file reached the open editor");
+  await typeAtEnd("three", "echo typed-online\n");
+  await fileHas((src) => src.includes("typed-online") && src.includes("two-from-vim"), "the next save kept the change from the other editor");
+
+  // Both sides change one cell: the file keeps its version until a choice.
+  await typeAtEnd("two", "echo mine\n");
+  onDisk("echo two-from-vim", "echo two-again");
+  const conflict = `${cellBy("two")}.querySelector(".cell-conflict")`;
+  await waitFor(cdp, sessionId, `!${conflict}.hidden && ${conflict}.querySelector("pre").textContent.includes("two-again") && ${content("two")}.textContent.includes("echo mine")`, "a cell changed on both sides shows both versions");
+  await screenshot("conflict");
+  if (readFileSync(realPath, "utf8").includes("echo mine")) throw new Error("the conflict overwrote the file");
+  await cdp.send("Runtime.evaluate", { expression: `${conflict}.querySelector("button").click()` }, sessionId);
+  await fileHas((src) => src.includes("echo mine") && !src.includes("two-again") && src.includes("typed-online"), "Keep mine saved the version of the tab");
+
+  linkSherry.kill();
+  await waitFor(cdp, sessionId, `!document.getElementById("offline").hidden`, "the page noticed the stopped sherry");
+  await typeAtEnd("three", "echo typed-offline\n");
+  onDisk('echo "args', 'echo "offline-args');
+  await startLink();
+  await fileHas((src) => src.includes("typed-offline") && src.includes("offline-args"), "the restarted sherry saved the offline edit next to the change in the file");
+  await waitFor(
+    cdp,
+    sessionId,
+    `${content("three")}.textContent.includes("typed-offline") && ${content("one")}.textContent.includes("offline-args") && document.activeElement === ${content("three")}`,
+    "the editors show both edits and keep the focus",
+  );
+
+  await press("Escape", "Escape");
+  await press("Backspace", "Backspace", SHIFT);
+  await waitFor(cdp, sessionId, `!${cellBy("three")} && !document.getElementById("undo-delete").hidden`, "Shift-Backspace deleted the cell");
+  await fileHas((src) => !src.includes("typed-offline"), "the delete was saved");
+  await screenshot("undo-delete");
+  await press("z", "KeyZ");
+  await fileHas((src) => src.includes("typed-offline"), "z brought the cell back into the file");
+  await waitFor(cdp, sessionId, `[...document.querySelectorAll(".cell")].indexOf(${cellBy("three")}) === 2 && document.getElementById("undo-delete").hidden`, "the cell is at its old position");
+  await press("Backspace", "Backspace", SHIFT);
+  await waitFor(cdp, sessionId, `!${cellBy("three")}`, "the cell was deleted again");
+  await cdp.send("Runtime.evaluate", { expression: `document.getElementById("undo-delete").click()` }, sessionId);
+  await waitFor(cdp, sessionId, `${content("three")}?.textContent.includes("typed-offline")`, "the Undo delete button brought the cell back");
+  if (!lstatSync(linkPath).isSymbolicLink()) throw new Error("a save replaced the link with a file");
+  step("ok: the link is still a link");
   step("passed");
 } catch (error) {
   console.error(`e2e: FAILED: ${error.message}`);

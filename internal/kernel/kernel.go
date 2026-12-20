@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -71,6 +72,11 @@ const DefaultLogLimit = 512 * 1024
 var (
 	ErrNoCell   = errors.New("no such cell")
 	ErrNoWidget = errors.New("no such widget")
+	// ErrStale is returned for a save that was made before a change by someone
+	// else. The EventNotebook of that change carries the newer notebook.
+	ErrStale = errors.New("the notebook changed since the save was made")
+	// ErrLink is returned for a save through a symbolic link without a target.
+	ErrLink = errors.New("the link has no target")
 )
 
 // Process is a started cell run.
@@ -112,6 +118,8 @@ type Config struct {
 	// Bin is the sherry executable for the `sherry` function in cells.
 	Bin string
 	Env []string
+	// Args are the positional parameters of the notebook: $1, $2 and so on.
+	Args []string
 	// Start starts runs; StartBash when nil.
 	Start StartFunc
 	// Emit receives every event. It must not block.
@@ -183,6 +191,10 @@ type Snapshot struct {
 	Values  map[string]string `json:"values"`
 	Invalid map[string]string `json:"invalid,omitempty"`
 	Bash    runner.BashInfo   `json:"bash"`
+	// Rev counts the changes of the cells. Author is the client that made
+	// the last one, or empty for the file.
+	Rev    int    `json:"rev"`
+	Author string `json:"author,omitempty"`
 }
 
 // CellInput is one cell sent by the browser on save. An empty or unknown ID
@@ -339,6 +351,12 @@ type Kernel struct {
 
 	// disk is the file content that the kernel last read or wrote.
 	disk string
+
+	// rev counts the changes of the cells and author made the last one.
+	// foreign is the last revision that author did not make.
+	rev     int
+	author  string
+	foreign int
 }
 
 // New opens the notebook source src and starts the run worker.
@@ -446,13 +464,29 @@ func (k *Kernel) SnapshotAnd(fn func()) Snapshot {
 	return snap
 }
 
-// Save replaces the cells, writes the notebook file and returns the new
-// view. Cells keep their outputs when their ID is known.
-func (k *Kernel) Save(inputs []CellInput) error {
+// Save replaces the cells and writes the notebook file. Cells keep their
+// outputs when their ID is known. client names who saves and base is the last
+// revision that client has seen. Save returns ErrStale and changes nothing
+// when the file or another client changed the notebook after base.
+func (k *Kernel) Save(client string, base int, inputs []CellInput) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	raw := k.replace(inputs)
+	// Save writes a missing file again.
+	if err := k.reload(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	newest := k.rev
+	if client == k.author {
+		newest = k.foreign
+	}
+
+	if base < newest {
+		return ErrStale
+	}
+
+	raw := k.replace(client, inputs)
 
 	// The outputs of the last run replace the outputs from the analysis.
 	runs := map[int][]string{}
@@ -495,24 +529,7 @@ func (k *Kernel) Reload() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	if k.cfg.Path == "" {
-		return nil
-	}
-
-	data, err := os.ReadFile(k.cfg.Path)
-	if err != nil {
-		return fmt.Errorf("reload: %w", err)
-	}
-
-	src := string(data)
-	if src == k.disk {
-		return nil
-	}
-
-	k.disk = src
-	k.replace(k.match(notebook.Load(src)))
-
-	return nil
+	return k.reload()
 }
 
 // Watch calls Reload each time the modification time or the size of the
@@ -729,8 +746,31 @@ func stampOf(path string) stamp {
 	return stamp{mod: info.ModTime().UnixNano(), size: info.Size()}
 }
 
+// reload is Reload for a caller that holds k.mu.
+func (k *Kernel) reload() error {
+	if k.cfg.Path == "" {
+		return nil
+	}
+
+	data, err := os.ReadFile(k.cfg.Path)
+	if err != nil {
+		return fmt.Errorf("reload: %w", err)
+	}
+
+	src := string(data)
+	if src == k.disk {
+		return nil
+	}
+
+	k.disk = src
+	k.replace("", k.match(notebook.Load(src)))
+
+	return nil
+}
+
 // match gives each cell of the file the ID of a current cell: first one
-// with the same source, then the one at the same position.
+// with the same source, then one with the same marker, then the one at the
+// same position.
 func (k *Kernel) match(raw []notebook.Cell) []CellInput {
 	used := map[*cell]bool{}
 	inputs := make([]CellInput, len(raw))
@@ -749,6 +789,21 @@ func (k *Kernel) match(raw []notebook.Cell) []CellInput {
 	}
 
 	for i := range inputs {
+		if inputs[i].ID != "" {
+			continue
+		}
+
+		for _, c := range k.cells {
+			if !used[c] && c.view.Marker == inputs[i].Marker {
+				used[c] = true
+				inputs[i].ID = c.view.ID
+
+				break
+			}
+		}
+	}
+
+	for i := range inputs {
 		if inputs[i].ID == "" && i < len(k.cells) && !used[k.cells[i]] {
 			used[k.cells[i]] = true
 			inputs[i].ID = k.cells[i].view.ID
@@ -758,9 +813,15 @@ func (k *Kernel) match(raw []notebook.Cell) []CellInput {
 	return inputs
 }
 
-// replace sets the cells from inputs, emits the new view and returns the
-// cells as file cells. The caller holds k.mu.
-func (k *Kernel) replace(inputs []CellInput) []notebook.Cell {
+// replace sets the cells from inputs as a change by author, emits the new
+// view and returns the cells as file cells. The caller holds k.mu.
+func (k *Kernel) replace(author string, inputs []CellInput) []notebook.Cell {
+	if author != k.author {
+		k.author, k.foreign = author, k.rev
+	}
+
+	k.rev++
+
 	known := map[string]*cell{}
 	for _, c := range k.cells {
 		known[c.view.ID] = c
@@ -947,7 +1008,10 @@ func (k *Kernel) newCell(input CellInput) *cell {
 }
 
 func (k *Kernel) snapshot() Snapshot {
-	snap := Snapshot{File: k.cfg.Path, Values: k.copyValues(), Invalid: maps.Clone(k.invalid), Bash: k.cfg.Shell}
+	snap := Snapshot{
+		File: k.cfg.Path, Values: k.copyValues(), Invalid: maps.Clone(k.invalid), Bash: k.cfg.Shell,
+		Rev: k.rev, Author: k.author,
+	}
 
 	for _, c := range k.cells {
 		view := c.view
@@ -1355,6 +1419,7 @@ func (k *Kernel) spec(c *cell, size runner.Size) runner.Spec {
 		File:    k.cfg.Path,
 		Bin:     k.cfg.Bin,
 		Env:     k.cfg.Env,
+		Args:    k.cfg.Args,
 		Widgets: k.copyValues(),
 		Name:    c.view.Header.Name,
 		Body:    c.view.Body,
@@ -1557,9 +1622,29 @@ func stdoutText(log []LogEntry) string {
 	return b.String()
 }
 
+// linkTarget returns the file that path names. The rename in writeAtomic
+// would replace a symbolic link with a regular file.
+func linkTarget(path string) (string, error) {
+	target, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return target, nil
+	}
+
+	if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("save: %w: %w", ErrLink, err)
+	}
+
+	return path, nil
+}
+
 func writeAtomic(path, content string) error {
 	if path == "" {
 		return nil
+	}
+
+	path, err := linkTarget(path)
+	if err != nil {
+		return err
 	}
 
 	mode := os.FileMode(newFileMode)

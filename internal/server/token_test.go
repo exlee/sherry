@@ -149,7 +149,7 @@ func TestForeignHostRejected(t *testing.T) {
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 		req.Host = host + rapid.SampledFrom([]string{"", ":20000"}).Draw(rt, "port")
 		//nolint:gosec // A request cookie has no attributes.
-		req.AddCookie(&http.Cookie{Name: server.CookieName, Value: srv.Token()})
+		req.AddCookie(&http.Cookie{Name: server.CookieName(req.Host), Value: srv.Token()})
 
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)

@@ -45,8 +45,8 @@ const (
 // tokenBytes is the size of an access token.
 const tokenBytes = 16
 
-// CookieName is the cookie that holds the access token.
-const CookieName = "sherry_token"
+// cookiePrefix starts the name of the cookie that holds the access token.
+const cookiePrefix = "sherry_token"
 
 // TokenParam is the query parameter that carries the token on first visit.
 const TokenParam = "token"
@@ -91,6 +91,10 @@ type ClientMessage struct {
 	Value string             `json:"value,omitempty"`
 	Data  []byte             `json:"data,omitempty"`
 	Size  runner.Size        `json:"size"`
+	// Client names the connection that saves, and Base is the last notebook
+	// revision that it has seen.
+	Client string `json:"client,omitempty"`
+	Base   int    `json:"base,omitempty"`
 	// Tags are the tags selected in the tab that sent runAll or tags.
 	Tags []string `json:"tags,omitempty"`
 }
@@ -108,7 +112,7 @@ type Hello struct {
 // Kernel is the part of the kernel that the server uses.
 type Kernel interface {
 	SnapshotAnd(fn func()) kernel.Snapshot
-	Save(cells []kernel.CellInput) error
+	Save(client string, base int, cells []kernel.CellInput) error
 	Run(id string, size runner.Size) error
 	RunAll(tags []string)
 	SetTags(tags []string)
@@ -317,6 +321,17 @@ func New(cfg Config) (*Server, error) {
 	}, nil
 }
 
+// CookieName returns the name of the token cookie for the Host header host.
+// A browser sends the cookies of one host to all of its ports, so the name
+// has the port: each open notebook keeps its own cookie.
+func CookieName(host string) string {
+	if _, port, err := net.SplitHostPort(host); err == nil {
+		return cookiePrefix + "_" + port
+	}
+
+	return cookiePrefix
+}
+
 // Token returns the access token.
 func (s *Server) Token() string { return s.token }
 
@@ -332,7 +347,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The editor runs on plain HTTP on localhost, so the cookie cannot be Secure.
 		//nolint:gosec // See above.
 		http.SetCookie(w, &http.Cookie{
-			Name: CookieName, Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+			Name: CookieName(r.Host), Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 
@@ -364,7 +379,11 @@ func (s *Server) Dispatch(msg ClientMessage) error {
 			break
 		}
 
-		err = s.kernel.Save(msg.Cells)
+		err = s.kernel.Save(msg.Client, msg.Base, msg.Cells)
+		// The tab gets the newer notebook as an event, merges it and saves again.
+		if errors.Is(err, kernel.ErrStale) {
+			err = nil
+		}
 	case MsgRun:
 		err = s.kernel.Run(msg.Cell, msg.Size)
 	case MsgRunAll:
@@ -412,7 +431,7 @@ func (s *Server) authorized(r *http.Request) bool {
 		return subtle.ConstantTimeCompare([]byte(value), []byte(s.token)) == 1
 	}
 
-	if cookie, err := r.Cookie(CookieName); err == nil && matches(cookie.Value) {
+	if cookie, err := r.Cookie(CookieName(r.Host)); err == nil && matches(cookie.Value) {
 		return true
 	}
 

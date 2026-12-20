@@ -25,6 +25,7 @@ export type Action =
   | "sendToTop"
   | "sendToBottom"
   | "delete"
+  | "undoDelete"
   | "split"
   | "edit"
   | "copy"
@@ -65,6 +66,7 @@ export function shortcuts(): Shortcut[] {
     { action: "copy", scope: "command", keys: ["c"], label: t("shortcut.copy") },
     { action: "cut", scope: "command", keys: ["x"], label: t("shortcut.cut") },
     { action: "paste", scope: "command", keys: ["v"], label: t("shortcut.paste") },
+    { action: "undoDelete", scope: "command", keys: ["z"], label: t("shortcut.undoDelete") },
     { action: "focusUp", scope: "command", keys: ["ArrowUp", "k"], label: t("shortcut.selectUp") },
     { action: "focusDown", scope: "command", keys: ["ArrowDown", "j"], label: t("shortcut.selectDown") },
     { action: "save", scope: "global", keys: ["Mod-s"], label: t("shortcut.save") },

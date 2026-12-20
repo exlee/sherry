@@ -8,9 +8,10 @@ import { Outline, activeIndex, fileTitle, outlineEntries } from "./outline.ts";
 import { shortName } from "./names.ts";
 import { playRuns } from "./status.ts";
 import { LOCALES, locale, pickLocale, setLocale, t, translateDocument } from "./i18n.ts";
+import { lastShared, merge, pairById, pairByText, sameNotebook, type Source } from "./merge.ts";
 import { allTags, formatHash, parseHash, shown } from "./tags.ts";
 import { CODE_SIZE_DELTA, fontSize, fontStack, parseStyle, withColors, withStyle, type DocStyle } from "./docstyle.ts";
-import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Theme } from "./protocol.ts";
+import { encodeBase64, type BashInfo, type CellView, type ClientMessage, type Hello, type KernelEvent, type Size, type Snapshot, type Theme } from "./protocol.ts";
 
 // Delay between the last edit and the save.
 const SAVE_DELAY = 600;
@@ -70,8 +71,31 @@ function applyTheme(theme: Theme): void {
   root.style.colorScheme = theme.dark ? "dark" : "light";
 }
 
+// DeletedCell is a cell that undo can bring back at index.
+interface DeletedCell {
+  index: number;
+  marker: string;
+  body: string;
+}
+
+function randomId(prefix: string): string {
+  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
 class App implements CellHost {
   private socket: WebSocket | null = null;
+  // Names this connection in saves; "" until the kernel sent the notebook,
+  // because a save before that could write old cells over the file.
+  private client = "";
+  // Last notebook revision from the kernel, and its cells with the saves of
+  // this tab that the kernel confirmed.
+  private rev = 0;
+  private base: Source[] = [];
+  // Saves that the kernel has not confirmed, oldest first.
+  private sent: Source[][] = [];
+  // Set while a change made outside this tab goes into the editors.
+  private merging = false;
+  private deleted: DeletedCell[] = [];
   private cells: Cell[] = [];
   private values: Record<string, string> = {};
   private invalid: Record<string, string> = {};
@@ -109,6 +133,7 @@ class App implements CellHost {
   private titled = false;
   // Scroll targets of the outline entries after the title.
   private headings: HTMLElement[] = [];
+  private readonly undoButton = document.getElementById("undo-delete") as HTMLButtonElement;
   private readonly modeButton = document.getElementById("mode") as HTMLButtonElement;
   private play = false;
   // Locked: `sherry play` serves the page; the mode cannot change.
@@ -132,7 +157,11 @@ class App implements CellHost {
     this.help.addEventListener("click", (event) => {
       if (event.target === this.help) this.help.close();
     });
-    window.addEventListener("beforeunload", () => this.flushSave());
+    this.undoButton.addEventListener("click", () => this.undoDelete());
+    window.addEventListener("beforeunload", (event) => {
+      this.flushSave();
+      if (this.unsaved()) event.preventDefault();
+    });
     this.outlineToggle.addEventListener("click", () => this.showOutline(!document.body.classList.contains("outline-open"), true));
     this.startSettings();
     const stored = storageGet(OUTLINE_KEY);
@@ -153,6 +182,7 @@ class App implements CellHost {
   // CellHost
 
   changed(): void {
+    if (this.merging) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.save(), SAVE_DELAY);
   }
@@ -160,11 +190,24 @@ class App implements CellHost {
   save(): void {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    this.send({ type: "save", cells: this.cells.map((cell) => cell.source()) });
+    // Without a connection the edits stay in the editors; hello merges them.
+    if (this.client && this.socket?.readyState === WebSocket.OPEN) {
+      const cells = this.cells.map((cell) => cell.saved());
+      this.sent.push(cells);
+      this.send({ type: "save", client: this.client, base: this.rev, cells });
+    }
     this.applyStyle();
   }
 
+  // unsaved reports edits that a closed page would lose.
+  private unsaved(): boolean {
+    if (this.cells.some((cell) => cell.conflicted)) return true;
+    return !this.client && !sameNotebook(this.cells.map((cell) => cell.source()), this.base);
+  }
+
   run(cell: Cell): void {
+    // The kernel has the version in the file, not the one on screen.
+    if (cell.conflicted) return;
     this.flushSave();
     const size = cell.view.header.kind === "pty" ? cell.terminalSize() : undefined;
     this.send({ type: "run", cell: cell.id, size });
@@ -175,11 +218,21 @@ class App implements CellHost {
   }
 
   remove(cell: Cell): void {
+    const { marker, body } = cell.source();
+    this.deleted.push({ index: this.cells.indexOf(cell), marker, body });
+    this.undoButton.hidden = false;
     this.cells = this.cells.filter((c) => c !== cell);
     cell.root.remove();
     cell.dispose();
     this.renderDeps();
     this.save();
+  }
+
+  // undoDelete brings back the cell that was deleted or cut last.
+  private undoDelete(): void {
+    const last = this.deleted.pop();
+    this.undoButton.hidden = this.deleted.length === 0;
+    if (last) this.insert(Math.min(last.index, this.cells.length), last.marker, last.body, false).select();
   }
 
   move(cell: Cell, delta: number): void {
@@ -198,9 +251,8 @@ class App implements CellHost {
 
   // insert adds a cell at index and starts editing it.
   private insert(index: number, marker = `### ${shortName(new Set(this.cells.map((c) => c.view.header.name)))}:\n`, body = "", focus = true): Cell {
-    const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const view: CellView = {
-      id,
+      id: randomId("n"),
       marker,
       body,
       header: { kind: "cell", name: "", attrs: {} },
@@ -342,6 +394,9 @@ class App implements CellHost {
         if (!this.clipboard) return true;
         this.insert(index + 1, this.clipboard.marker, this.clipboard.body).select();
         return true;
+      case "undoDelete":
+        this.undoDelete();
+        return true;
     }
     return false;
   }
@@ -415,6 +470,7 @@ class App implements CellHost {
     });
     socket.addEventListener("message", (message) => this.receive(JSON.parse(String(message.data)) as Hello | KernelEvent));
     socket.addEventListener("close", () => {
+      this.client = "";
       this.conn.dataset.state = "closed";
       this.conn.title = t("conn.closed");
       this.offline.hidden = false;
@@ -440,7 +496,7 @@ class App implements CellHost {
       case "notebook":
         if (message.notebook) {
           this.invalid = message.notebook.invalid ?? {};
-          this.notebook(message.notebook.cells, message.notebook.values);
+          this.notebook(message.notebook);
         }
         // Counts applied saves; the E2E test waits on it.
         document.documentElement.dataset.revision = String(Number(document.documentElement.dataset.revision ?? 0) + 1);
@@ -475,15 +531,16 @@ class App implements CellHost {
     // An empty selection keeps the tags that the kernel has, from SHERRY_TAGS.
     if (this.selected.size > 0) this.sendTags();
 
-    for (const cell of this.cells) cell.dispose();
-    this.values = hello.notebook.values;
-    this.invalid = hello.notebook.invalid ?? {};
-    this.cells = hello.notebook.cells.map((view) => new Cell(view, this, this.values));
-    this.renderOrder();
-    this.style = "";
-    this.applyStyle();
     this.locked = hello.play;
     if (this.locked) document.documentElement.dataset.locked = "";
+    this.values = hello.notebook.values;
+    this.invalid = hello.notebook.invalid ?? {};
+    this.client = randomId("t");
+    this.rev = hello.notebook.rev;
+    this.base = lastShared(this.base, this.sent, hello.notebook.cells ?? []);
+    this.merge(hello.notebook.cells ?? [], true);
+    this.style = "";
+    this.applyStyle();
     this.setPlay(this.locked || this.play);
   }
 
@@ -504,20 +561,77 @@ class App implements CellHost {
     for (const cell of this.cells) cell.setPlay(play);
   }
 
-  // notebook applies a saved notebook: metadata for known cells, while the
-  // text in the editors stays as typed.
-  private notebook(views: CellView[], values: Record<string, string>): void {
-    this.values = values;
+  // notebook applies a changed notebook. After a save of this tab it takes
+  // the metadata, and the text in the editors stays as typed. Any other
+  // change goes into the editors.
+  private notebook(notebook: Snapshot): void {
+    this.values = notebook.values;
+    this.rev = notebook.rev;
+    const views = notebook.cells ?? [];
+    if (notebook.author !== this.client) {
+      this.merge(views, false);
+      this.applyStyle();
+      return;
+    }
+    this.base = this.sent.shift() ?? this.base;
     const byId = new Map(views.map((view) => [view.id, view]));
     for (const cell of this.cells) {
       const view = byId.get(cell.id);
-      if (view) cell.update(view, values);
+      if (view) cell.update(view, this.values);
     }
     this.renderDeps();
   }
 
+  // merge puts the cells of the kernel into the editors and keeps the edits
+  // that the kernel does not have; then it saves them. reconnected is set
+  // for the cells of a new connection, which may come from a new kernel.
+  private merge(views: CellView[], reconnected: boolean): void {
+    const remote = views.map(({ id, marker, body }) => ({ id, marker, body }));
+    const pairs = (reconnected ? pairByText : pairById)(this.base, remote);
+    const merged = merge(this.base, this.cells.map((cell) => cell.local()), remote, pairs, () => randomId("n"));
+    const viewById = new Map(views.map((view) => [view.id, view]));
+    const cellById = new Map(this.cells.map((cell) => [cell.id, cell]));
+    this.merging = true;
+    this.cells = merged.flatMap((result) => {
+      const view = result.remote === undefined ? undefined : viewById.get(result.remote);
+      const old = result.local === undefined ? undefined : cellById.get(result.local);
+      if (old) {
+        cellById.delete(old.id);
+        if (view) {
+          old.update(view, this.values);
+          if (reconnected) old.reset(view);
+        }
+        old.merge(result);
+        old.values(this.values);
+        return [old];
+      }
+      if (!view) return [];
+      const cell = new Cell(view, this, this.values);
+      cell.setPlay(this.play);
+      return [cell];
+    });
+    this.merging = false;
+    for (const gone of cellById.values()) {
+      gone.root.remove();
+      gone.dispose();
+    }
+    this.base = remote;
+    this.sent = [];
+    this.renderOrder();
+    if (!this.locked && !sameNotebook(this.cells.map((cell) => cell.saved()), remote)) this.save();
+  }
+
+  // renderOrder shows the cells in order. Moving the nodes drops the focus,
+  // so it is set again.
   private renderOrder(): void {
-    this.list.replaceChildren(...this.cells.map((cell) => cell.root));
+    const roots = this.cells.map((cell) => cell.root);
+    if (roots.length !== this.list.children.length || roots.some((root, i) => root !== this.list.children[i])) {
+      const active = document.activeElement;
+      const cell = this.cells.find((c) => c.root.contains(active));
+      this.list.replaceChildren(...roots);
+      if (cell?.inEditor(active)) cell.focus();
+      else if (cell && active instanceof HTMLElement) active.focus();
+    }
     this.renderDeps();
   }
 

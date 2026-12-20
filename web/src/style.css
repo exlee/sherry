@@ -196,6 +196,8 @@ select, input, textarea {
 .chip.out.unset { text-decoration: line-through; color: var(--muted); }
 
 .cell-errors { padding: 4px 10px; color: var(--danger); font: 12px var(--mono); }
+.cell-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--warning); color: var(--warning); font-size: 13px; }
+.cell-conflict pre { flex-basis: 100%; margin: 0; max-height: 240px; overflow: auto; color: var(--text); font: var(--code-size)/1.4 var(--mono); }
 
 
 .widgets { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surfaceAlt); }
@@ -268,6 +270,8 @@ select, input, textarea {
 [data-mode="play"] .cell-head,
 [data-mode="play"] .deps,
 [data-mode="play"] .cell-errors,
+[data-mode="play"] .cell-conflict,
+[data-mode="play"] #undo-delete,
 [data-mode="play"] footer.add { display: none !important; }
 /* !important: the CodeMirror base theme sets display: flex !important. */
 [data-mode="play"] .cell { background: none; border: none; border-radius: 0; }
